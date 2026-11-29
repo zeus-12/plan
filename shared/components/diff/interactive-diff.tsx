@@ -8,6 +8,7 @@ import {
   useDeferredValue,
   useEffect,
   useLayoutEffect,
+  useId,
   Fragment,
 } from "react";
 import { createPortal } from "react-dom";
@@ -333,7 +334,10 @@ export function InteractiveDiff({
   // Unified view's single editable region (its split-view counterparts are the
   // two column refs above). Holds the caret so ⌘A scopes to the diff text.
   const unifiedRef = useRef<HTMLDivElement>(null);
-  const [hoveredAnnId, setHoveredAnnId] = useState<string | null>(null);
+  // Comment hover is painted by a scoped style rule, not state: state would sit
+  // in every row tree's deps and rebuild the visible rows on each mouse move.
+  const hoverScope = useId();
+  const hoverStyleRef = useRef<HTMLStyleElement>(null);
   const [editing, setEditing] = useState<EditingAnn | null>(null);
   const {
     expanded: expandedSeparators,
@@ -1410,8 +1414,16 @@ export function InteractiveDiff({
     });
   }, []);
   const handleHoverAnn = useCallback(
-    (id: string | null) => setHoveredAnnId(id),
-    [],
+    (id: string | null) => {
+      const el = hoverStyleRef.current;
+      if (!el) return;
+      const scope = `[data-diff-hover="${CSS.escape(hoverScope)}"]`;
+      el.textContent = id
+        ? `${scope} [data-ann-id="${CSS.escape(id)}"]{background:var(--highlight-bg-hover)!important}` +
+          `${scope} [data-ann-card="${CSS.escape(id)}"]{background:var(--bg-surface-hover)!important}`
+        : "";
+    },
+    [hoverScope],
   );
 
   // The comment chip's jump: scroll this annotation's mark into view and open
@@ -1600,8 +1612,6 @@ export function InteractiveDiff({
   /* ── Inline comment card ─────────────────────────────────── */
 
   function renderInlineComment(ann: Annotation, index: number) {
-    const hovered = hoveredAnnId === ann.id;
-
     const trunc =
       ann.comment.length > COMMENT_TRUNCATE_LEN
         ? ann.comment.slice(0, COMMENT_TRUNCATE_LEN) + "..."
@@ -1611,17 +1621,16 @@ export function InteractiveDiff({
       <div
         contentEditable={false}
         className="flex cursor-pointer items-start gap-2 py-1.5 pl-4 pr-3"
-        style={{
-          background: hovered ? "var(--bg-surface-hover)" : "var(--bg)",
-        }}
+        style={{ background: "var(--bg)" }}
+        data-ann-card={ann.id}
         onClick={(e) =>
           handleClickAnn(
             ann.id,
             (e.currentTarget as HTMLElement).getBoundingClientRect(),
           )
         }
-        onMouseEnter={() => setHoveredAnnId(ann.id)}
-        onMouseLeave={() => setHoveredAnnId(null)}
+        onMouseEnter={() => handleHoverAnn(ann.id)}
+        onMouseLeave={() => handleHoverAnn(null)}
       >
         <span className="mt-px flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[8px] font-bold text-[var(--bg)]">
           {index + 1}
@@ -1753,7 +1762,6 @@ export function InteractiveDiff({
                             : null
                         }
                         hls={hlsForLine(item.idx)}
-                        hoveredAnnId={hoveredAnnId}
                         onClickAnn={handleClickAnn}
                         onHoverAnn={handleHoverAnn}
                       />
@@ -1856,7 +1864,6 @@ export function InteractiveDiff({
                 : null
             }
             hls={hlsForLine(line.idx, side)}
-            hoveredAnnId={hoveredAnnId}
             onClickAnn={handleClickAnn}
             onHoverAnn={handleHoverAnn}
           />
@@ -2090,7 +2097,6 @@ export function InteractiveDiff({
       pendingFallback,
       findByLine,
       find.current,
-      hoveredAnnId,
       settings.fontSize,
       settings.lineWrap,
       numColW,
@@ -2119,7 +2125,6 @@ export function InteractiveDiff({
       pendingFallback,
       findByLine,
       find.current,
-      hoveredAnnId,
       settings.fontSize,
       settings.lineWrap,
       numColW,
@@ -2148,7 +2153,6 @@ export function InteractiveDiff({
       pendingFallback,
       findByLine,
       find.current,
-      hoveredAnnId,
       settings.fontSize,
       settings.lineWrap,
       numColW,
@@ -2271,7 +2275,8 @@ export function InteractiveDiff({
   /* ── Main render ────────────────────────────────────────── */
 
   return (
-    <div>
+    <div data-diff-hover={hoverScope}>
+      <style ref={hoverStyleRef} />
       {/* Sticky, zero-height anchor so the find widget stays pinned to the top-
           right of the scroll viewport (works inside the desktop pane and the web
           page alike). FindWidget renders nothing while closed. */}

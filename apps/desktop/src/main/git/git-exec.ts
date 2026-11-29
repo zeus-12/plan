@@ -36,6 +36,9 @@ export async function git(
     const proc = execFile("git", ["-C", cwd, ...args], {
       maxBuffer: MAX_BUFFER,
       timeout: opts.timeoutMs,
+      // A read like `status` otherwise rewrites .git/index to refresh stat
+      // info; the worktree watcher sees that write and triggers another read.
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     });
     if (opts.stdin) {
       proc.stdin?.on("error", () => {}); // EPIPE when git exits early

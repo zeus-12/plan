@@ -21,7 +21,14 @@ import {
  */
 export type Tab =
   | { id: string; kind: "file"; path: string }
-  | { id: string; kind: "diff"; subPath: string; path: string; staged: boolean }
+  | {
+      id: string;
+      kind: "diff";
+      subPath: string;
+      path: string;
+      staged: boolean;
+      paneKey: string;
+    }
   | { id: string; kind: "chat"; sessionId: string }
   | { id: string; kind: "pr"; subPath: string; number: number }
   | { id: string; kind: "scratch" };
@@ -52,6 +59,13 @@ export function prTabId(subPath: string, number: number): string {
   return `pr:${subPath}#${number}`;
 }
 
+let paneSeq = 0;
+// A diff tab's React key: unlike its id, it survives following the file across
+// staged/unstaged, so the pane keeps its scroll instead of remounting.
+function nextPaneKey(): string {
+  return `pane:${++paneSeq}`;
+}
+
 export function makeFileTab(path: string): Tab {
   return { id: fileTabId(path), kind: "file", path };
 }
@@ -59,6 +73,7 @@ export function makeDiffTab(
   subPath: string,
   path: string,
   staged: boolean,
+  paneKey = nextPaneKey(),
 ): Tab {
   return {
     id: diffTabId(subPath, path, staged),
@@ -66,6 +81,7 @@ export function makeDiffTab(
     subPath,
     path,
     staged,
+    paneKey,
   };
 }
 export function makeChatTab(sessionId: string): Tab {

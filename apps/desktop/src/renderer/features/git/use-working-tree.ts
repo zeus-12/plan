@@ -4,6 +4,7 @@ import {
   type FileDiff,
 } from "@plan/shared/lib/diff/diff-parser";
 import { lastSegment } from "@plan/shared/lib/path";
+import { sameJson } from "@plan/shared/lib/utils";
 import type {
   DiscoveredRepo,
   GitFileStatus,
@@ -58,6 +59,61 @@ export interface SyncTarget {
   ahead: number;
   hasUpstream: boolean;
   pushing: boolean;
+}
+
+function summarize(
+  byRepo: Map<string, RepoFiles>,
+  repos: number,
+): WorkingTreeSummary {
+  let changedFiles = 0;
+  let reposWithChanges = 0;
+  for (const state of byRepo.values()) {
+    if (state.status.length === 0) continue;
+    changedFiles += state.status.length;
+    reposWithChanges += 1;
+  }
+  return { changedFiles, reposWithChanges, repos };
+}
+
+// Keeps unchanged objects, so a refresh that changed nothing re-renders nothing.
+function reuseUnchanged(
+  prev: Map<string, RepoFiles>,
+  next: Map<string, RepoFiles>,
+): Map<string, RepoFiles> {
+  let same = prev.size === next.size;
+  const out = new Map<string, RepoFiles>();
+  for (const [key, fresh] of next) {
+    const old = prev.get(key);
+    if (!old) {
+      same = false;
+      out.set(key, fresh);
+      continue;
+    }
+    const oldFiles = new Map(old.files.map((f) => [f.path, f]));
+    const files = fresh.files.map((f) => {
+      const was = oldFiles.get(f.path);
+      return was && sameJson(was, f) ? was : f;
+    });
+    const oldStatus = new Map(old.status.map((st) => [st.path, st]));
+    const status = fresh.status.map((st) => {
+      const was = oldStatus.get(st.path);
+      return was && sameJson(was, st) ? was : st;
+    });
+    const unchanged =
+      old.diffAvailable === fresh.diffAvailable &&
+      old.ahead === fresh.ahead &&
+      old.hasUpstream === fresh.hasUpstream &&
+      files.length === old.files.length &&
+      files.every((f, i) => f === old.files[i]) &&
+      status.length === old.status.length &&
+      status.every((st, i) => st === old.status[i]);
+    if (unchanged) out.set(key, old);
+    else {
+      same = false;
+      out.set(key, { ...fresh, files, status });
+    }
+  }
+  return same ? prev : out;
 }
 
 export function repoDisplayName(
@@ -117,78 +173,82 @@ export function useWorkingTree(opts: {
   // stage/discard/etc.) update in place WITHOUT flipping back to the loading
   // placeholder — that swap unmounts the list and resets its scroll.
   const loadedRef = useRef(false);
+  const filesByRepoRef = useRef(filesByRepo);
+  filesByRepoRef.current = filesByRepo;
+  // Refreshes overlap (watcher, focus, an op's own refresh); only the newest
+  // may land, or an older read flips an open diff tab back across sections.
+  const refreshSeq = useRef(0);
   /** subPath currently being pushed (for the sync-bar spinner). */
   const [pushingRepo, setPushingRepo] = useState<string | null>(null);
 
-  /** What the refresh actually read, for callers that report it (the ⌘R
-   *  toast names counts, so it must state the fresh numbers rather than the
-   *  render-state ones, which land a tick later). */
-  const refreshDiff = useCallback(async (): Promise<WorkingTreeSummary> => {
-    if (repos.length === 0) {
-      setFilesByRepo(new Map());
-      setFilesLoading(false);
-      loadedRef.current = true;
-      return { changedFiles: 0, reposWithChanges: 0, repos: 0 };
-    }
-    if (!loadedRef.current) setFilesLoading(true);
-    try {
-      const entries = await Promise.all(
-        repos.map(async (r) => {
-          const [diff, status] = await Promise.all([
-            window.electronAPI.getDiff(encoded, r.subPath),
-            window.electronAPI.getGitStatus(encoded, r.subPath),
-          ]);
-          return [
-            r.subPath,
-            {
-              files: diff.available ? parseUnifiedDiff(diff.diff) : [],
-              status: status.files,
-              diffAvailable: diff.available,
-              ahead: status.ahead,
-              hasUpstream: status.hasUpstream,
-            },
-          ] as const;
-        }),
-      );
-      const next = new Map(entries);
-      setFilesByRepo(next);
-      // Reconcile open diff tabs against fresh git status. We DON'T auto-open
-      // anything — content only opens on explicit click — but an already-open
-      // diff tab must follow its file: close it once the file is no longer
-      // changed (committed/discarded), and flip its staged side when the file
-      // moves across sections (staging the open diff), so it never goes blank.
-      for (const t of getProjectTabs(encoded).tabs) {
-        if (t.kind !== "diff") continue;
-        const status = next
-          .get(t.subPath)
-          ?.status.find((s) => s.path === t.path);
-        if (!status) {
-          closeProjectTab(encoded, t.id);
-          continue;
+  const latestRefresh = useRef<Promise<WorkingTreeSummary> | null>(null);
+
+  // Resolves with the newest refresh's numbers: the ⌘R toast reports them.
+  const refreshDiff = useCallback((): Promise<WorkingTreeSummary> => {
+    const seq = ++refreshSeq.current;
+    const run = async (): Promise<WorkingTreeSummary> => {
+      if (repos.length === 0) {
+        setFilesByRepo(new Map());
+        setFilesLoading(false);
+        loadedRef.current = true;
+        return { changedFiles: 0, reposWithChanges: 0, repos: 0 };
+      }
+      if (!loadedRef.current) setFilesLoading(true);
+      try {
+        const entries = await Promise.all(
+          repos.map(async (r) => {
+            const [diff, status] = await Promise.all([
+              window.electronAPI.getDiff(encoded, r.subPath),
+              window.electronAPI.getGitStatus(encoded, r.subPath),
+            ]);
+            return [
+              r.subPath,
+              {
+                files: diff.available ? parseUnifiedDiff(diff.diff) : [],
+                status: status.files,
+                diffAvailable: diff.available,
+                ahead: status.ahead,
+                hasUpstream: status.hasUpstream,
+              },
+            ] as const;
+          }),
+        );
+        if (seq !== refreshSeq.current) return latestRefresh.current!;
+        const next = reuseUnchanged(filesByRepoRef.current, new Map(entries));
+        if (next !== filesByRepoRef.current) setFilesByRepo(next);
+        // An open diff tab follows its file: closed once it's no longer
+        // changed, flipped across sides when it moves between sections.
+        for (const t of getProjectTabs(encoded).tabs) {
+          if (t.kind !== "diff") continue;
+          const status = next
+            .get(t.subPath)
+            ?.status.find((s) => s.path === t.path);
+          if (!status) {
+            closeProjectTab(encoded, t.id);
+            continue;
+          }
+          if (t.staged ? status.staged : status.unstaged) continue;
+          if (t.staged ? status.unstaged : status.staged) {
+            replaceProjectTab(
+              encoded,
+              t.id,
+              makeDiffTab(t.subPath, t.path, !t.staged, t.paneKey),
+            );
+          } else {
+            closeProjectTab(encoded, t.id);
+          }
         }
-        if (t.staged ? status.staged : status.unstaged) continue;
-        if (t.staged ? status.unstaged : status.staged) {
-          replaceProjectTab(
-            encoded,
-            t.id,
-            makeDiffTab(t.subPath, t.path, !t.staged),
-          );
-        } else {
-          closeProjectTab(encoded, t.id);
+        return summarize(next, repos.length);
+      } finally {
+        if (seq === refreshSeq.current) {
+          loadedRef.current = true;
+          setFilesLoading(false);
         }
       }
-      let changedFiles = 0;
-      let reposWithChanges = 0;
-      for (const state of next.values()) {
-        if (state.status.length === 0) continue;
-        changedFiles += state.status.length;
-        reposWithChanges += 1;
-      }
-      return { changedFiles, reposWithChanges, repos: repos.length };
-    } finally {
-      loadedRef.current = true;
-      setFilesLoading(false);
-    }
+    };
+    const p = run();
+    latestRefresh.current = p;
+    return p;
   }, [encoded, repos]);
 
   // Initial load (and reload when the repo set changes). Comments and open
@@ -299,6 +359,7 @@ export function useWorkingTree(opts: {
    * that `git diff HEAD` doesn't emit) get a synthetic FileDiff so they still
    * open in the viewer — FileDiffViewer fetches the actual content itself.
    */
+  const synthesized = useRef(new WeakMap<GitFileStatus, FileDiff>());
   const getFileDiff = useCallback(
     (subPath: string, path: string): FileDiff | null => {
       const repo = filesByRepo.get(subPath);
@@ -309,6 +370,8 @@ export function useWorkingTree(opts: {
       // Not in the diff — synthesize from the status entry.
       const status = repo.status.find((s) => s.path === path);
       if (!status) return null;
+      const cached = synthesized.current.get(status);
+      if (cached) return cached;
       const isDeleted = status.code.includes("D");
       const isUntracked = status.code === "??";
       const statusKind: FileDiff["status"] = isDeleted
@@ -316,7 +379,7 @@ export function useWorkingTree(opts: {
         : isUntracked
           ? "added"
           : "modified";
-      return {
+      const made: FileDiff = {
         path,
         oldPath: isUntracked ? null : path,
         newPath: isDeleted ? null : path,
@@ -326,6 +389,8 @@ export function useWorkingTree(opts: {
         deletions: 0,
         binary: false,
       };
+      synthesized.current.set(status, made);
+      return made;
     },
     [filesByRepo],
   );

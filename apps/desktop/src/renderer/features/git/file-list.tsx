@@ -63,8 +63,6 @@ interface Props {
   /** Repo-wide bulk actions on the Changes group. */
   onDiscardAll: (subPath: string) => void;
   onStashAll: (subPath: string) => void;
-  /** Push/pull status for every repo, shown in a pinned footer for repos that
-   * have no local changes to list above. */
   syncTargets: SyncTarget[];
   onPush: (subPath: string) => void;
 }
@@ -386,11 +384,6 @@ export function FileList({
   );
   const multiRepo = nonEmpty.length > 1;
   const hasCommit = !!renderCommit;
-  // Excludes repos already listed above with their files, so no repo appears twice.
-  const otherRepos = useMemo(() => {
-    const shown = new Set(nonEmpty.map((g) => g.subPath || "/"));
-    return syncTargets.filter((t) => !shown.has(t.subPath || "/"));
-  }, [syncTargets, nonEmpty]);
   const showOtherReposHeading = shouldShowOtherReposHeading(groups.length);
 
   const rows = useMemo<Row[]>(() => {
@@ -759,7 +752,7 @@ export function FileList({
       </div>
       {/* Inside this panel rather than a sibling of it, so the scrolling list
           above can never overlap it. */}
-      {otherRepos.length > 0 && (
+      {syncTargets.length > 0 && (
         <div className="shrink-0 border-t border-[var(--border)]">
           {showOtherReposHeading && (
             <button
@@ -771,20 +764,20 @@ export function FileList({
                   open={!syncCollapsed}
                   className="text-[var(--text-tertiary)]"
                 />
-                <span className="truncate font-semibold">Other repos</span>
+                <span className="truncate font-semibold">Pull &amp; push</span>
               </div>
               <span className="shrink-0 text-[10px] text-[var(--text-tertiary)]">
-                {otherRepos.length}
+                {syncTargets.length}
               </span>
             </button>
           )}
           {(!showOtherReposHeading || !syncCollapsed) && (
             <div className="max-h-[240px] overflow-y-auto">
-              {otherRepos.map((t, index) => (
+              {syncTargets.map((t, index) => (
                 <button
                   key={t.subPath || "/"}
                   onClick={() => onPush(t.subPath)}
-                  disabled={t.pushing || (t.hasUpstream && t.ahead === 0)}
+                  disabled={t.pushing}
                   className={cn(
                     "flex w-full shrink-0 items-center justify-between gap-2 bg-[var(--bg-chrome,var(--bg-surface))] px-3 py-2 text-left font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--row-hover)] disabled:cursor-default disabled:opacity-60 disabled:hover:bg-[var(--bg-chrome,var(--bg-surface))]",
                     (showOtherReposHeading || index > 0) &&
@@ -801,7 +794,7 @@ export function FileList({
                       ) : t.ahead > 0 ? (
                         `Pull & push ${t.ahead}`
                       ) : (
-                        "Up to date"
+                        "Pull & push"
                       )}
                     </span>
                   </span>

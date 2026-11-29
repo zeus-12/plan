@@ -39,9 +39,34 @@ export function fetchTranscript(
   return p;
 }
 
-/** Forget a session's cursor (chat tab closed) so `states` tracks open tabs. */
+// Transcripts are kept for open chat tabs plus the last few closed ones, so
+// reopening a chat paints at once and then fetches only what it missed.
+const open = new Set<string>();
+const MAX_CLOSED = 4;
+const closed: string[] = [];
+
+function forgetClosed(key: string): void {
+  const i = closed.indexOf(key);
+  if (i !== -1) closed.splice(i, 1);
+}
+
+/** A chat tab is open: keep its transcript, returning the one already held. */
+export function holdTranscript(
+  encoded: string,
+  sessionId: string,
+): ParsedSession | null {
+  const key = keyOf(encoded, sessionId);
+  open.add(key);
+  forgetClosed(key);
+  return states.get(key)?.session ?? null;
+}
+
 export function dropTranscript(encoded: string, sessionId: string): void {
-  states.delete(keyOf(encoded, sessionId));
+  const key = keyOf(encoded, sessionId);
+  open.delete(key);
+  forgetClosed(key);
+  closed.push(key);
+  while (closed.length > MAX_CLOSED) states.delete(closed.shift()!);
 }
 
 async function fetchOnce(
@@ -79,6 +104,10 @@ async function fetchOnce(
   } else {
     session = { meta: res.meta, messages: res.messages };
   }
-  states.set(key, { gen: res.gen, session });
+  if (open.has(key) || closed.includes(key)) {
+    states.set(key, { gen: res.gen, session });
+  } else {
+    states.delete(key);
+  }
   return session;
 }

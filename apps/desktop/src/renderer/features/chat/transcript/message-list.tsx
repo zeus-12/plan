@@ -293,6 +293,39 @@ function applyEdit(
     : content.slice(0, idx) + newStr + content.slice(idx + oldStr.length);
 }
 
+function ToolInputCode({ input }: { input: unknown }) {
+  const text = useMemo(() => {
+    try {
+      return JSON.stringify(input, null, 2);
+    } catch {
+      return String(input);
+    }
+  }, [input]);
+  return <CodeBody text={text} />;
+}
+
+// Mounted only once first opened: a long chat holds thousands, nearly all closed.
+function FoldBody({
+  open,
+  children,
+}: {
+  open: boolean;
+  children: React.ReactNode;
+}) {
+  const [opened, setOpened] = useState(open);
+  if (open && !opened) setOpened(true);
+  return (
+    <div
+      className="grid transition-[grid-template-rows] duration-200 ease-out"
+      style={{ gridTemplateRows: open ? "1fr" : "0fr" }}
+      data-find-skip=""
+      data-anno-skip=""
+    >
+      <div className="overflow-hidden">{opened ? children : null}</div>
+    </div>
+  );
+}
+
 /**
  * A thinking block, shaped like {@link ToolCallBlock} — a borderless one-line
  * summary ("Thought" + the first words of the reasoning + a chevron) that
@@ -331,20 +364,13 @@ function ThinkingBlock({ text }: { text: string }) {
       </button>
       {/* The body is excluded from comment text (data-anno-skip): a comment
           spanning this block captures its summary line, not the reasoning. */}
-      <div
-        className="grid transition-[grid-template-rows] duration-200 ease-out"
-        style={{ gridTemplateRows: open ? "1fr" : "0fr" }}
-        data-find-skip=""
-        data-anno-skip=""
-      >
-        <div className="overflow-hidden">
-          <div className="mt-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2">
-            <div className="max-h-[400px] select-text overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed text-[var(--text-tertiary)] [cursor:text]">
-              {text}
-            </div>
+      <FoldBody open={open}>
+        <div className="mt-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2">
+          <div className="max-h-[400px] select-text overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed text-[var(--text-tertiary)] [cursor:text]">
+            {text}
           </div>
         </div>
-      </div>
+      </FoldBody>
     </div>
   );
 }
@@ -525,12 +551,10 @@ function toolHeader(
 function ToolCallBlock({
   tool,
   input,
-  inputJson,
   result,
 }: {
   tool: string;
   input: unknown;
-  inputJson: string;
   result?: ToolResult;
 }) {
   const [open, setOpen] = useState(false);
@@ -600,30 +624,23 @@ function ToolCallBlock({
           className="text-[var(--text-tertiary)] duration-200"
         />
       </button>
-      <div
-        className="grid transition-[grid-template-rows] duration-200 ease-out"
-        style={{ gridTemplateRows: open ? "1fr" : "0fr" }}
-        data-find-skip=""
-        data-anno-skip=""
-      >
-        <div className="overflow-hidden">
-          <div className="mt-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 pb-3 pt-2">
-            <CodeBody text={inputJson} />
-            {result && (
-              <div className="mt-2 border-t border-[var(--border)] pt-2">
-                <div className="mb-1 font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">
-                  {result.isError ? "result (error)" : "result"}
-                </div>
-                {imagePreview ? (
-                  <ResultImages srcs={imagePreview.srcs} label={path} />
-                ) : (
-                  <CodeBody text={result.output} />
-                )}
+      <FoldBody open={open}>
+        <div className="mt-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 pb-3 pt-2">
+          <ToolInputCode input={input} />
+          {result && (
+            <div className="mt-2 border-t border-[var(--border)] pt-2">
+              <div className="mb-1 font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">
+                {result.isError ? "result (error)" : "result"}
               </div>
-            )}
-          </div>
+              {imagePreview ? (
+                <ResultImages srcs={imagePreview.srcs} label={path} />
+              ) : (
+                <CodeBody text={result.output} />
+              )}
+            </div>
+          )}
         </div>
-      </div>
+      </FoldBody>
       {preview &&
         hover.anchor &&
         createPortal(
@@ -663,6 +680,7 @@ function ToolRunHeader({
     <button
       onClick={toggleUnlessSelecting(onToggle)}
       className="flex w-full items-center gap-1.5 py-0.5 text-left font-[family-name:var(--font-mono)] text-[11px]"
+      data-find-skip={live ? "" : undefined}
     >
       <Wrench size={11} className="shrink-0 text-[var(--text-tertiary)]" />
       {live ? (
@@ -792,6 +810,15 @@ function getFindHighlights(): { match: Highlight; current: Highlight } | null {
  */
 const ANNO_SKIP = "data-anno-skip";
 const FIND_SKIP = "data-find-skip";
+
+// Outlives the tab, keyed by message object, so a reopened chat isn't re-indexed.
+const findTextCache = new WeakMap<object, string>();
+const INDEX_CHUNK_START = 12;
+const INDEX_CHUNK_MIN = 4;
+const INDEX_CHUNK_MAX = 400;
+// Each chunk re-renders the whole list (~10ms), so a tighter budget means far
+// more chunks and a slower index overall.
+const INDEX_FRAME_BUDGET_MS = 32;
 
 /** The concatenated annotatable text of `root`. */
 const annoText = (root: HTMLElement): string => textOf(root, ANNO_SKIP);
@@ -1382,19 +1409,8 @@ function renderPartContent({
           return <SentFileBlock files={call.files} caption={call.caption} />;
         }
       }
-      let inputJson: string;
-      try {
-        inputJson = JSON.stringify(part.input, null, 2);
-      } catch {
-        inputJson = String(part.input);
-      }
       return (
-        <ToolCallBlock
-          tool={part.tool}
-          input={part.input}
-          inputJson={inputJson}
-          result={result}
-        />
+        <ToolCallBlock tool={part.tool} input={part.input} result={result} />
       );
     }
     case "tool_result":
@@ -2339,9 +2355,10 @@ export const MessageList = memo(function MessageList({
    * its real text is read and cached against the message object, the slice is
    * released. Searching runs on that cache and the transcript stays windowed.
    * Text still comes from rendered DOM, so `data-find-skip` and markdown output
-   * mean exactly what they did before.
+   * mean exactly what they did before. The cache outlives this component, so
+   * reopening a chat (or find) doesn't index it again.
    */
-  const rowText = useRef(new WeakMap<object, string>());
+  const rowText = useRef(findTextCache);
   const rowStarts = useRef<number[]>([]);
   const [findText, setFindText] = useState("");
   const [indexCursor, setIndexCursor] = useState(0);
@@ -2392,20 +2409,22 @@ export const MessageList = memo(function MessageList({
   const [findReveal, setFindReveal] = useState(0);
   const [findPaintNonce, setFindPaintNonce] = useState(0);
 
-  // Small chunks: the cost is rendering each row once, so the total is fixed
-  // and the only choice is how much of it lands in a single frame. 60 rows put
-  // 299ms in one frame; 12 keeps every frame short enough to stay smooth.
-  const INDEX_CHUNK = 12;
-  useEffect(() => {
-    setFindForceRange(
-      indexing
-        ? {
-            start: indexCursor,
-            end: Math.min(indexCursor + INDEX_CHUNK, items.length),
-          }
-        : null,
-    );
-  }, [indexing, indexCursor, items.length]);
+  // Sized from how long the last chunk really took. Cursor and range are set
+  // together so a chunk costs one render, not two.
+  const indexChunk = useRef(INDEX_CHUNK_START);
+  const chunkStartedAt = useRef(0);
+  const itemCount = items.length;
+  const startChunk = useCallback(
+    (start: number) => {
+      chunkStartedAt.current = performance.now();
+      setIndexCursor(start);
+      setFindForceRange({
+        start,
+        end: Math.min(start + indexChunk.current, itemCount),
+      });
+    },
+    [itemCount],
+  );
 
   const rebuildFindText = useCallback(() => {
     let acc = 0;
@@ -2425,6 +2444,7 @@ export const MessageList = memo(function MessageList({
   useEffect(() => {
     if (!find.open) {
       setIndexing(false);
+      setFindForceRange(null);
       return;
     }
     const firstMissing = items.findIndex((m) => !rowText.current.has(m));
@@ -2432,9 +2452,9 @@ export const MessageList = memo(function MessageList({
       rebuildFindText();
       return;
     }
-    setIndexCursor(firstMissing);
+    startChunk(firstMissing);
     setIndexing(true);
-  }, [find.open, items, rebuildFindText]);
+  }, [find.open, items, rebuildFindText, startChunk]);
 
   // Harvest the slice that was just rendered, then move on. A layout effect, so
   // a chunk is read before it can be released again.
@@ -2449,17 +2469,27 @@ export const MessageList = memo(function MessageList({
       if (!m || rowText.current.has(m)) continue;
       rowText.current.set(m, textOf(rows[i], FIND_SKIP));
     }
+    const took = performance.now() - chunkStartedAt.current;
+    const rendered = range.end - range.start;
+    indexChunk.current = Math.min(
+      INDEX_CHUNK_MAX,
+      Math.max(
+        INDEX_CHUNK_MIN,
+        Math.round((rendered * INDEX_FRAME_BUDGET_MS) / Math.max(took, 1)),
+      ),
+    );
     const nextMissing = items.findIndex(
       (m, i) => i >= range.end && !rowText.current.has(m),
     );
     if (range.end >= items.length || nextMissing === -1) {
       setIndexing(false);
+      setFindForceRange(null);
       rebuildFindText();
       return;
     }
-    const raf = requestAnimationFrame(() => setIndexCursor(nextMissing));
+    const raf = requestAnimationFrame(() => startChunk(nextMissing));
     return () => cancelAnimationFrame(raf);
-  }, [findForceRange, indexing, items, rebuildFindText]);
+  }, [findForceRange, indexing, items, rebuildFindText, startChunk]);
 
   /** A DOM Range for a match, when its row is rendered. */
   const rangeForMatch = useCallback(
@@ -2491,6 +2521,21 @@ export const MessageList = memo(function MessageList({
     const base = content.offsetTop;
     const top = root.scrollTop - root.clientHeight;
     const bottom = root.scrollTop + 2 * root.clientHeight;
+    // A row's text can change without its message changing (an answered
+    // question card), so painted rows are re-checked against the index.
+    const verified = new Map<number, boolean>();
+    const current = (rowIdx: number, el: HTMLElement) => {
+      let ok = verified.get(rowIdx);
+      if (ok === undefined) {
+        const m = items[rowIdx];
+        const live = textOf(el, FIND_SKIP);
+        ok = !!m && rowText.current.get(m) === live;
+        if (m && !ok) rowText.current.set(m, live);
+        verified.set(rowIdx, ok);
+      }
+      return ok;
+    };
+    let stale = false;
     find.matches.forEach((m, i) => {
       const rowIdx = rowOfOffset(m.start);
       const el = rows[rowIdx];
@@ -2501,9 +2546,14 @@ export const MessageList = memo(function MessageList({
         (elTop + el.offsetHeight < top || elTop > bottom)
       )
         return;
+      if (!current(rowIdx, el)) {
+        stale = true;
+        return;
+      }
       const r = rangeForMatch(m);
       if (r) (i === find.current ? hl.current : hl.match).add(r);
     });
+    if (stale) rebuildFindText();
   }, [
     find.open,
     find.matches,
@@ -2512,6 +2562,8 @@ export const MessageList = memo(function MessageList({
     findPaintNonce,
     rowOfOffset,
     rangeForMatch,
+    items,
+    rebuildFindText,
   ]);
 
   // Repaint the band as the reader scrolls, so matches appear as they arrive.
@@ -2838,7 +2890,10 @@ export const MessageList = memo(function MessageList({
                           end of the latest response instead of trailing every
                           turn or flashing mid-stream. */}
                             {idx === replyMeta?.idx && !working && (
-                              <div className="flex items-center gap-[7px] pl-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                              <div
+                                className="flex items-center gap-[7px] pl-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                                data-find-skip=""
+                              >
                                 <TimeAgo
                                   ts={m.timestamp}
                                   variant="message"
@@ -2895,6 +2950,7 @@ export const MessageList = memo(function MessageList({
                               !aborted &&
                                 "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
                             )}
+                            data-find-skip=""
                           >
                             {aborted && (
                               <span

@@ -1,11 +1,11 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { cn } from "@plan/shared/lib/utils";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { cn, sameJson } from "@plan/shared/lib/utils";
 import type {
   DiscoveredRepo,
   ProjectEntry,
   WorktreeRecord,
 } from "@/common/shared-types";
-import { ProjectWorkspace } from "./project-workspace";
+import { ProjectWorkspace, type WorkspaceProject } from "./project-workspace";
 import { useWorktrees } from "@/renderer/features/worktrees/use-worktrees";
 import {
   runEntriesOf,
@@ -87,28 +87,29 @@ function WorkspaceHostImpl({
     () => scriptEntriesOf(wt.defaults),
     [wt.defaults],
   );
+  const saveDefaults = wt.saveDefaults;
   const onSaveRun = useCallback(
     (runCommands: ReturnType<typeof runEntriesOf>) =>
-      wt.saveDefaults((current) => ({
+      saveDefaults((current) => ({
         ...current,
         runCommands,
         runCommand: undefined,
       })),
-    [wt],
+    [saveDefaults],
   );
   const onSaveBuild = useCallback(
     (buildCommands: ReturnType<typeof buildEntriesOf>) =>
-      wt.saveDefaults((current) => ({
+      saveDefaults((current) => ({
         ...current,
         buildCommands,
         buildCommand: undefined,
       })),
-    [wt],
+    [saveDefaults],
   );
   const onSaveScripts = useCallback(
     (scripts: ReturnType<typeof scriptEntriesOf>) =>
-      wt.saveDefaults((current) => ({ ...current, scripts })),
-    [wt],
+      saveDefaults((current) => ({ ...current, scripts })),
+    [saveDefaults],
   );
 
   // A worktree resolves its own repos (a working copy's come from the app-wide
@@ -136,28 +137,28 @@ function WorkspaceHostImpl({
     // Re-list when repos are added to this worktree (record grows, encoded same).
   }, [isWorktree, target.encoded, worktreeRepoCount]);
 
-  // Synthesize a worktree's ProjectEntry (a worktree is just another cwd), or
-  // look up the working copy's real entry. Memoized so its identity is stable
-  // across App re-renders — otherwise it would defeat ProjectWorkspace's memo.
-  const project = useMemo<ProjectEntry | null>(() => {
-    if (isWorktree) {
-      if (!worktreeRecord) return null;
-      return {
-        encoded: worktreeRecord.encoded,
-        cwd: worktreeRecord.rootPath,
-        mtimeMs: worktreeRecord.mtimeMs,
-        archived: false,
-      };
-    }
-    return projects.find((p) => p.encoded === target.projectEncoded) ?? null;
-  }, [
-    isWorktree,
-    worktreeRecord?.encoded,
-    worktreeRecord?.rootPath,
-    worktreeRecord?.mtimeMs,
-    projects,
-    target.projectEncoded,
-  ]);
+  // Keyed on the fields the workspace reads, so a chat write bumping an
+  // activity time doesn't defeat ProjectWorkspace's memo.
+  const entry = isWorktree
+    ? worktreeRecord
+      ? {
+          encoded: worktreeRecord.encoded,
+          cwd: worktreeRecord.rootPath,
+          archived: false,
+        }
+      : null
+    : projects.find((p) => p.encoded === target.projectEncoded);
+  const entryEncoded = entry?.encoded;
+  const entryCwd = entry?.cwd;
+  const entryArchived = entry?.archived;
+  const project = useMemo<WorkspaceProject | null>(
+    () =>
+      entryEncoded !== undefined && entryCwd !== undefined
+        ? { encoded: entryEncoded, cwd: entryCwd, archived: !!entryArchived }
+        : null,
+    [entryEncoded, entryCwd, entryArchived],
+  );
+  const paletteProjects = useStableProjects(projects);
 
   const repos = isWorktree
     ? wtRepos
@@ -177,7 +178,7 @@ function WorkspaceHostImpl({
           active={active}
           showChats={showChats}
           projectsSidebarOpen={projectsSidebarOpen}
-          projects={projects}
+          projects={paletteProjects}
           onSelectProject={onSelectProject}
           worktreesByProject={worktreesByProject}
           onSelectWorktree={onSelectWorktree}
@@ -196,3 +197,14 @@ function WorkspaceHostImpl({
 }
 
 export const WorkspaceHost = memo(WorkspaceHostImpl);
+
+function useStableProjects(projects: ProjectEntry[]): WorkspaceProject[] {
+  const ref = useRef<WorkspaceProject[]>([]);
+  const next = projects.map(({ encoded, cwd, archived }) => ({
+    encoded,
+    cwd,
+    archived,
+  }));
+  if (!sameJson(ref.current, next)) ref.current = next;
+  return ref.current;
+}

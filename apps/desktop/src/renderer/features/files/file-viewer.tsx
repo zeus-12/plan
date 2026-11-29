@@ -425,15 +425,22 @@ function FileViewerImpl({
   // app restarts. Folding the revision into the URL forces a fresh read.
   const revision = useWorktreeRevision(encoded);
 
+  const loadedKeyRef = useRef<string | null>(null);
   useEffect(() => {
     // In-memory buffer: nothing on disk to read — the content is the prop.
     if (buffer) return;
     let cancelled = false;
-    setStatus("loading");
-    setData(null);
-    setImageUrl(null);
-    setImgBroken(false);
-    setLightbox(false);
+    // A revision bump re-reads the same file: keep showing it meanwhile, or the
+    // scroller unmounts behind "Loading…" and the reader lands back at the top.
+    const key = `${encoded}\0${path}`;
+    if (loadedKeyRef.current !== key) {
+      loadedKeyRef.current = key;
+      setStatus("loading");
+      setData(null);
+      setImageUrl(null);
+      setImgBroken(false);
+      setLightbox(false);
+    }
     // Images load straight from disk via a file:// URL (no bytes through JS),
     // the same way transcript images render.
     if (isImage) {
@@ -445,6 +452,7 @@ function FileViewerImpl({
           // `?v=` is ignored by the file loader but makes the URL unique per
           // revision so the browser re-reads instead of serving its cache.
           setImageUrl(`file://${encodeURI(abs)}?v=${revision}`);
+          setImgBroken(false);
           setStatus("ok");
         }
       });
@@ -457,7 +465,14 @@ function FileViewerImpl({
       if (!res) {
         setStatus("missing");
       } else {
-        setData(res);
+        setData((prev) =>
+          prev &&
+          prev.text === res.text &&
+          prev.binary === res.binary &&
+          prev.truncated === res.truncated
+            ? prev
+            : res,
+        );
         setStatus("ok");
       }
     });
@@ -505,8 +520,15 @@ function FileViewerImpl({
   // file, so the preview needs its absolute location. Null while it resolves —
   // rendering earlier would flash a broken image for every relative source.
   const [assetBase, setAssetBase] = useState<MarkdownAssetBase | null>(null);
+  const assetKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    setAssetBase(null);
+    // Only a different file (or leaving preview) invalidates the base; a
+    // revision bump keeps it so the preview doesn't flash "Loading…".
+    const key = previewing ? `${encoded}\0${path}` : null;
+    if (assetKeyRef.current !== key) {
+      assetKeyRef.current = key;
+      setAssetBase(null);
+    }
     if (!previewing) return;
     let cancelled = false;
     window.electronAPI.projectFilePath(encoded, path).then((abs) => {

@@ -237,7 +237,10 @@ export function TurnFilesStrip({
   cwd: string | null;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5 pl-0.5 pt-1">
+    <div
+      className="flex flex-wrap items-center gap-1.5 pl-0.5 pt-1"
+      data-find-skip=""
+    >
       {files.map((f) => (
         <FilePill key={f.path} file={f} encoded={encoded} cwd={cwd} />
       ))}

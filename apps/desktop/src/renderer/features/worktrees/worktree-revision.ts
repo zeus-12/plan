@@ -9,8 +9,8 @@ import { createExternalValue } from "@/renderer/lib/external-value";
  * re-pull the moment the real file changes, the way VS Code does.
  *
  * The source of truth stays the disk: a bump only triggers a re-fetch, it never
- * carries data itself. An over-eager bump (revision changed but this particular
- * file didn't) just causes a harmless redundant re-read, never a stale view.
+ * carries data itself. Most bumps are for some other file, so a viewer must
+ * keep showing what it has while it re-reads, or every edit anywhere resets it.
  */
 
 const revisions = createExternalValue<Record<string, number>>({});

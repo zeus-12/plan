@@ -1,5 +1,10 @@
 import { readFile, open, stat } from "fs/promises";
 import { StringDecoder } from "string_decoder";
+import {
+  MIN_SNAPSHOT_BYTES,
+  loadSnapshot,
+  saveSnapshot,
+} from "./transcript-cache";
 import type {
   MessagePart,
   ConversationMessage,
@@ -464,12 +469,71 @@ function advanceTranscript(filePath: string): Promise<TranscriptState> {
   return p;
 }
 
+async function restoreTranscript(
+  filePath: string,
+): Promise<TranscriptState | null> {
+  const snap = await loadSnapshot(filePath);
+  if (!snap) return null;
+  snapshotBytes.set(filePath, snap.bytesSeen);
+  return {
+    follow: {
+      bytesSeen: snap.bytesSeen,
+      decoder: new StringDecoder("utf8"),
+      leftover: "",
+      tail: Buffer.from(snap.tail),
+    },
+    fold: { fields: snap.fields, messages: snap.messages, owner: snap.owner },
+    gen: nextGen++,
+  };
+}
+
+const SNAPSHOT_DELAY_MS = 2000;
+const snapshotTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const snapshotBytes = new Map<string, number>();
+
+function scheduleSnapshot(filePath: string): void {
+  if (snapshotTimers.has(filePath)) return;
+  snapshotTimers.set(
+    filePath,
+    setTimeout(() => {
+      snapshotTimers.delete(filePath);
+      const state = transcriptStates.get(filePath);
+      if (!state) return;
+      // Mid-advance the cursor is ahead of the fold (bytes read, lines not yet
+      // applied); a snapshot then would drop those lines for good.
+      if (transcriptInflight.has(filePath)) {
+        scheduleSnapshot(filePath);
+        return;
+      }
+      const { follow, fold } = state;
+      // A partial trailing line would need the decoder's state, which can't be
+      // saved; the next advance that ends on a newline will snapshot instead.
+      if (follow.leftover !== "") return;
+      if (follow.bytesSeen < MIN_SNAPSHOT_BYTES) return;
+      if (snapshotBytes.get(filePath) === follow.bytesSeen) return;
+      snapshotBytes.set(filePath, follow.bytesSeen);
+      void saveSnapshot({
+        filePath,
+        bytesSeen: follow.bytesSeen,
+        tail: follow.tail,
+        fields: fold.fields,
+        messages: fold.messages,
+        owner: fold.owner,
+      });
+    }, SNAPSHOT_DELAY_MS),
+  );
+}
+
 async function advanceTranscriptInner(
   filePath: string,
 ): Promise<TranscriptState> {
   let state = transcriptStates.get(filePath);
   if (!state) {
-    state = { follow: freshFollow(), fold: freshSessionFold(), gen: nextGen++ };
+    state = (await restoreTranscript(filePath)) ?? {
+      follow: freshFollow(),
+      fold: freshSessionFold(),
+      gen: nextGen++,
+    };
   }
   const { lines, reset } = await followJsonl(filePath, state.follow);
   if (reset) {
@@ -482,7 +546,11 @@ async function advanceTranscriptInner(
   for (const key of transcriptStates.keys()) {
     if (transcriptStates.size <= MAX_FOLLOWED_TRANSCRIPTS) break;
     transcriptStates.delete(key);
+    clearTimeout(snapshotTimers.get(key));
+    snapshotTimers.delete(key);
+    snapshotBytes.delete(key);
   }
+  if (state.follow.bytesSeen >= MIN_SNAPSHOT_BYTES) scheduleSnapshot(filePath);
   return state;
 }
 

@@ -95,6 +95,10 @@ function FileDiffViewerImpl({
   const [settings, updateSettings] = useDiffSettings();
   const separators = useExpandedSeparators();
   const [contents, setContents] = useState<FileView | null>(null);
+  // Across a stage flip the old side stays on screen until the new one lands;
+  // hunk actions and new comments must follow what's shown, not `mode`.
+  const [shownMode, setShownMode] = useState(mode);
+  const shownStaged = shownMode === "staged";
   // Bumped after a per-hunk op to re-fetch this file's view in place (so the
   // staged hunk leaves "Changes" immediately) without remounting the viewer.
   const [reloadKey, setReloadKey] = useState(0);
@@ -221,10 +225,12 @@ function FileDiffViewerImpl({
   const [formatPending, setFormatPending] = useState(false);
   const [formatError, setFormatError] = useState<string | null>(null);
 
-  // Clear stale content only when the file/stage actually changes — NOT on a
-  // hunk-op reload, so re-fetching after "stage hunk" doesn't flash "Loading".
+  // Only a different file drops to "Loading"; a stage flip or reload keeps the
+  // old view (and its scroll) until the new one lands.
   useEffect(() => {
     setContents(null);
+  }, [encoded, file.path, subPath]);
+  useEffect(() => {
     setFormatted(null);
     setFormatActive(false);
     setFormatError(null);
@@ -238,7 +244,17 @@ function FileDiffViewerImpl({
     window.electronAPI
       .getFileView(encoded, file.path, mode, subPath)
       .then((c) => {
-        if (!cancelled) setContents(c);
+        if (cancelled) return;
+        setShownMode(mode);
+        setContents((prev) =>
+          prev &&
+          prev.oldText === c.oldText &&
+          prev.newText === c.newText &&
+          prev.diffBody === c.diffBody &&
+          prev.binary === c.binary
+            ? prev
+            : c,
+        );
       });
     return () => {
       cancelled = true;
@@ -364,11 +380,11 @@ function FileDiffViewerImpl({
           kind: "diff",
           subPath,
           path: file.path,
-          staged: mode === "staged",
+          staged: shownStaged,
         },
       });
     },
-    [file.path, subPath, mode, addFileAnnotation],
+    [file.path, subPath, shownStaged, addFileAnnotation],
   );
 
   const updateAnnotation = useCallback(
@@ -606,7 +622,7 @@ function FileDiffViewerImpl({
               hunkActions={
                 parsedHunks.hunks.length > 0
                   ? {
-                      isStaged,
+                      isStaged: shownStaged,
                       hunks: parsedHunks.hunks,
                       onStage: (r) => applyHunk(r, "stage"),
                       onUnstage: (r) => applyHunk(r, "unstage"),

@@ -1,3 +1,4 @@
+import { sameJson } from "@plan/shared/lib/utils";
 import { useCallback, useEffect, useState } from "react";
 import type {
   WorktreeRecord,
@@ -41,8 +42,8 @@ export function useWorktrees(projectEncoded: string): UseWorktrees {
       window.electronAPI.listWorktrees(projectEncoded),
       window.electronAPI.getWorktreeDefaults(projectEncoded),
     ]);
-    setWorktrees(list);
-    setDefaults(def);
+    setWorktrees((prev) => (sameJson(prev, list) ? prev : list));
+    setDefaults((prev) => (sameJson(prev, def) ? prev : def));
     setLoading(false);
   }, [projectEncoded]);
 

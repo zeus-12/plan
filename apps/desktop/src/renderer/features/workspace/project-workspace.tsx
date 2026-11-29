@@ -127,6 +127,7 @@ import { mergeSession } from "@/renderer/features/chat/transcript/merge-session"
 import {
   fetchTranscript,
   dropTranscript,
+  holdTranscript,
 } from "@/renderer/features/chat/transcript/transcript-sync";
 import { bumpWorktreeRevision } from "@/renderer/features/worktrees/worktree-revision";
 import {
@@ -154,8 +155,15 @@ import type {
   RepoFileGroup,
 } from "@/renderer/features/git/file-list";
 
+// Activity times are left out: they change on every chat write and would
+// re-render the whole workspace.
+export type WorkspaceProject = Pick<
+  ProjectEntry,
+  "encoded" | "cwd" | "archived"
+>;
+
 interface Props {
-  project: ProjectEntry;
+  project: WorkspaceProject;
   repos: DiscoveredRepo[];
   /**
    * Whether this workspace is the one on screen. Recently-visited workspaces
@@ -172,7 +180,7 @@ interface Props {
   showChats: boolean;
   projectsSidebarOpen: boolean;
   /** All projects + a switch callback — drives the ⌘K palette. */
-  projects: ProjectEntry[];
+  projects: WorkspaceProject[];
   onSelectProject: (encoded: string) => void;
   /** Every project's worktrees (keyed by parent encoded) — listed in the ⌘K palette. */
   worktreesByProject: Map<string, WorktreeRecord[]>;
@@ -277,7 +285,7 @@ function WorkspaceHeader({
   activeTerminalId,
   onToggleChatTerminal,
 }: {
-  project: ProjectEntry;
+  project: WorkspaceProject;
   projectsSidebarOpen: boolean;
   branch: string | null;
   /** Set in multi-repo projects to say which repo the branch belongs to. */
@@ -422,6 +430,19 @@ const DiffTabPane = memo(function DiffTabPane({
     confirmLabel?: string;
   }) => Promise<boolean>;
 }) {
+  const { path, subPath } = tab;
+  const onStage = useCallback(
+    () => onStageFile(path, subPath),
+    [onStageFile, path, subPath],
+  );
+  const onUnstage = useCallback(
+    () => onUnstageFile(path, subPath),
+    [onUnstageFile, path, subPath],
+  );
+  const onDiscard = useCallback(
+    () => onDiscardFile(path, subPath),
+    [onDiscardFile, path, subPath],
+  );
   return (
     <div className={cn("absolute inset-0 min-h-0", !active && "hidden")}>
       {diff ? (
@@ -432,9 +453,9 @@ const DiffTabPane = memo(function DiffTabPane({
           mode={tab.staged ? "staged" : "unstaged"}
           active={active}
           revealAnnotation={revealAnnotation}
-          onStage={() => onStageFile(tab.path, tab.subPath)}
-          onUnstage={() => onUnstageFile(tab.path, tab.subPath)}
-          onDiscard={() => onDiscardFile(tab.path, tab.subPath)}
+          onStage={onStage}
+          onUnstage={onUnstage}
+          onDiscard={onDiscard}
           onChanged={onChanged}
           confirm={confirm}
         />
@@ -651,7 +672,11 @@ function ProjectWorkspaceImpl({
   // cold project/worktree switch a multi-second render; a never-yet-activated
   // tab has no view state to preserve, so deferring costs nothing.
   const everActiveTabIds = useRef(new Set<string>());
-  if (activeId) everActiveTabIds.current.add(activeId);
+  if (activeTab) {
+    everActiveTabIds.current.add(
+      activeTab.kind === "diff" ? activeTab.paneKey : activeTab.id,
+    );
+  }
   const paneMounted = (id: string) => everActiveTabIds.current.has(id);
   // Header branch pill. A single-repo project always shows its branch. A
   // multi-repo project shows a branch only when the active tab pins a file to
@@ -988,7 +1013,7 @@ function ProjectWorkspaceImpl({
         const merged = mergeSession(prev.get(sid) ?? null, parsed);
         // null = no transcript yet (e.g. a brand-new chat before its first
         // exchange) — leave it unset so the pane shows the "new chat" hint.
-        if (!merged) return prev;
+        if (!merged || merged === prev.get(sid)) return prev;
         const next = new Map(prev);
         next.set(sid, merged);
         return next;
@@ -1006,20 +1031,34 @@ function ProjectWorkspaceImpl({
 
   // Load a transcript for every open chat tab (and drop ones whose tab closed)
   // so each chat tab's MessageList stays mounted with live content.
+  const heldSids = useRef<string[]>([]);
   useEffect(() => {
-    for (const sid of chatSessionIds) void refreshTranscript(sid);
+    const held = new Map<string, ParsedSession>();
+    for (const sid of chatSessionIds) {
+      const session = holdTranscript(project.encoded, sid);
+      if (session) held.set(sid, session);
+    }
+    for (const sid of heldSids.current) {
+      if (!chatSessionIds.includes(sid)) dropTranscript(project.encoded, sid);
+    }
+    heldSids.current = chatSessionIds;
     setTranscripts((prev) => {
       let changed = false;
       const next = new Map(prev);
+      for (const [sid, session] of held) {
+        if (next.has(sid)) continue;
+        next.set(sid, session);
+        changed = true;
+      }
       for (const sid of prev.keys()) {
         if (!chatSessionIds.includes(sid)) {
           next.delete(sid);
-          dropTranscript(project.encoded, sid);
           changed = true;
         }
       }
       return changed ? next : prev;
     });
+    for (const sid of chatSessionIds) void refreshTranscript(sid);
   }, [chatSessionIds, refreshTranscript, project.encoded]);
 
   // Watch this project's real worktree on disk while its workspace is mounted.
@@ -1216,6 +1255,7 @@ function ProjectWorkspaceImpl({
     (path: string) => openTab(makeFileTab(path)),
     [openTab],
   );
+  const openScratch = useCallback(() => openTab(makeScratchTab()), [openTab]);
 
   // A Search-tab hit (or Cmd-P "path:line" jump): open the file in a tab and
   // scroll/highlight the match. Keeps the sidebar where it is (VS Code
@@ -2433,9 +2473,9 @@ function ProjectWorkspaceImpl({
                     {/* Diff tabs — each pane is memoized (see DiffTabPane) so an
                     unrelated re-render doesn't touch every mounted diff. */}
                     {tabs.map((t) =>
-                      t.kind === "diff" && paneMounted(t.id) ? (
+                      t.kind === "diff" && paneMounted(t.paneKey) ? (
                         <DiffTabPane
-                          key={t.id}
+                          key={t.paneKey}
                           tab={t}
                           active={active && t.id === activeId}
                           encoded={project.encoded}
@@ -2742,7 +2782,7 @@ function ProjectWorkspaceImpl({
               buildEntries={buildEntries}
               scriptEntries={scriptEntries}
               onOpenCommandSettings={setCommandSettings}
-              onOpenScratch={() => openTab(makeScratchTab())}
+              onOpenScratch={openScratch}
               notesSessionId={notesSessionId}
               notesReveal={notesReveal}
               onInsertNotesToChat={

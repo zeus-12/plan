@@ -35,7 +35,6 @@ export interface LineContentProps {
   wordSegments: WordSegment[] | null;
   /** Annotation / pending-selection / find highlights (EMPTY_HLS when none). */
   hls: Hl[];
-  hoveredAnnId: string | null;
   onClickAnn: (annId: string, rect: DOMRect) => void;
   onHoverAnn: (annId: string | null) => void;
 }
@@ -52,13 +51,6 @@ function lineContentEqual(a: LineContentProps, b: LineContentProps): boolean {
   ) {
     return false;
   }
-  // hoveredAnnId only changes the paint of a line that carries an annotation.
-  if (
-    b.hls.some((h) => h.kind === "ann") &&
-    a.hoveredAnnId !== b.hoveredAnnId
-  ) {
-    return false;
-  }
   return true;
 }
 
@@ -68,7 +60,6 @@ export const LineContent = memo(function LineContent({
   syntax,
   wordSegments,
   hls,
-  hoveredAnnId,
   onClickAnn,
   onHoverAnn,
 }: LineContentProps): ReactNode {
@@ -149,7 +140,6 @@ export const LineContent = memo(function LineContent({
     const isPending = annHl?.kind === "pending";
     const isFind = annHl?.kind === "find";
     const isFindCurrent = annHl?.kind === "find-current";
-    const hovered = isAnn && hoveredAnnId === annHl?.annId;
 
     const wantsBg =
       isAnn ||
@@ -161,15 +151,13 @@ export const LineContent = memo(function LineContent({
       ? "var(--find-current-bg, rgba(249,115,22,0.6))"
       : isFind
         ? "var(--find-match-bg, rgba(234,179,8,0.32))"
-        : hovered
-          ? "var(--highlight-bg-hover)"
-          : isAnn
-            ? "var(--highlight-bg)"
-            : isPending
-              ? "var(--selection-bg)"
-              : wordSeg && wordSeg.changed && wordBgVar
-                ? wordBgVar
-                : undefined;
+        : isAnn
+          ? "var(--highlight-bg)"
+          : isPending
+            ? "var(--selection-bg)"
+            : wordSeg && wordSeg.changed && wordBgVar
+              ? wordBgVar
+              : undefined;
 
     const classNames: string[] = [];
     if (synTok?.className) classNames.push(synTok.className);
