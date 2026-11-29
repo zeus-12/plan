@@ -50,21 +50,11 @@ export interface ScrollPin {
  * The window is found by binary search over real `offsetTop`. An estimated
  * coordinate system drifts from the real layout and then points the window at
  * the wrong rows, which shows up as a blank transcript.
- *
- * `forceRange` renders an extra slice on demand. The find indexer walks the
- * chat in chunks that way, reading each row's real text once and caching it, so
- * searching never needs the whole transcript mounted.
  */
 export function useRowWindow(
   scrollRef: React.RefObject<HTMLElement | null>,
   contentRef: React.RefObject<HTMLElement | null>,
   items: readonly object[],
-  /** Rows to render on top of the window, for the find indexer to read their
-   *  real text. Harvested in chunks so no single frame renders the whole chat. */
-  forceRange: { start: number; end: number } | null,
-  /** Hold the window still. The find indexer renders slices all over the chat,
-   *  and recomputing the window from that churn feeds back into itself. */
-  frozen: boolean,
   pin: ScrollPin,
 ): RowWindow {
   const itemsRef = useRef(items);
@@ -221,14 +211,6 @@ export function useRowWindow(
       };
       for (let i = prev.start; i <= Math.min(prev.end, n - 1); i++)
         measureRow(i);
-      // Rows the indexer forced up are rendered too, so take their real height
-      // while it is there. Otherwise the document changes when the slice
-      // appears AND again when it is released, and the page dances.
-      if (forceRange) {
-        for (let i = forceRange.start; i < Math.min(forceRange.end, n); i++) {
-          measureRow(i);
-        }
-      }
       if (changed) {
         // Mean, not median. This estimate reserves height for rows nobody has
         // visited and the document height is their SUM, so only the mean keeps
@@ -253,7 +235,7 @@ export function useRowWindow(
       if (goto) schedule.current();
       // Remember where the reader is, every pass. Anything that changes a row's
       // height before the next pass — the window moving, shiki resolving, find
-      // rendering every row — is then undone against this. When nothing moved,
+      // unfolding every run — is then undone against this. When nothing moved,
       // the restore above computes the same offset and writes nothing.
       if (!goto) {
         const at = rowAt(top);
@@ -263,16 +245,13 @@ export function useRowWindow(
           at: top,
         };
       }
-      // Frozen means the window holds still while the find indexer renders
-      // slices all over the chat. The anchor above is still captured every
-      // pass — without it that churn moves the page under the reader.
-      if (!frozen && (start !== prev.start || end !== prev.end)) {
+      if (start !== prev.start || end !== prev.end) {
         setRange({ start, end });
       }
     } finally {
       inPass.current = false;
     }
-  }, [scrollRef, contentRef, heightOf, frozen, forceRange]);
+  }, [scrollRef, contentRef, heightOf]);
 
   const schedule = useRef<() => void>(() => {});
   schedule.current = useCallback(() => {
@@ -301,10 +280,8 @@ export function useRowWindow(
   }, [scrollRef, scheduleStable]);
 
   const shows = useCallback(
-    (i: number) =>
-      (i >= range.start && i <= range.end) ||
-      (forceRange !== null && i >= forceRange.start && i < forceRange.end),
-    [range.start, range.end, forceRange],
+    (i: number) => i >= range.start && i <= range.end,
+    [range.start, range.end],
   );
   const reserve = useCallback(
     (i: number) => ({ height: `${heightOf(i)}px` }),

@@ -2,6 +2,7 @@ import { readFile, open, stat } from "fs/promises";
 import { StringDecoder } from "string_decoder";
 import {
   MIN_SNAPSHOT_BYTES,
+  deleteSnapshots,
   loadSnapshot,
   saveSnapshot,
 } from "./transcript-cache";
@@ -458,13 +459,15 @@ const MAX_FOLLOWED_TRANSCRIPTS = 8;
 const transcriptStates = new Map<string, TranscriptState>();
 
 const transcriptInflight = new Map<string, Promise<TranscriptState>>();
+const droppedInflight = new Set<string>();
 
 function advanceTranscript(filePath: string): Promise<TranscriptState> {
   const existing = transcriptInflight.get(filePath);
   if (existing) return existing;
-  const p = advanceTranscriptInner(filePath).finally(() =>
-    transcriptInflight.delete(filePath),
-  );
+  const p = advanceTranscriptInner(filePath).finally(() => {
+    transcriptInflight.delete(filePath);
+    droppedInflight.delete(filePath);
+  });
   transcriptInflight.set(filePath, p);
   return p;
 }
@@ -541,17 +544,37 @@ async function advanceTranscriptInner(
     state.gen = nextGen++;
   }
   for (const line of lines) applySessionLine(state.fold, line);
+  if (droppedInflight.has(filePath)) {
+    forgetTranscript(filePath);
+    return state;
+  }
   transcriptStates.delete(filePath);
   transcriptStates.set(filePath, state);
   for (const key of transcriptStates.keys()) {
     if (transcriptStates.size <= MAX_FOLLOWED_TRANSCRIPTS) break;
-    transcriptStates.delete(key);
-    clearTimeout(snapshotTimers.get(key));
-    snapshotTimers.delete(key);
-    snapshotBytes.delete(key);
+    forgetTranscript(key);
   }
   if (state.follow.bytesSeen >= MIN_SNAPSHOT_BYTES) scheduleSnapshot(filePath);
   return state;
+}
+
+function forgetTranscript(filePath: string): void {
+  transcriptStates.delete(filePath);
+  clearTimeout(snapshotTimers.get(filePath));
+  snapshotTimers.delete(filePath);
+  snapshotBytes.delete(filePath);
+}
+
+/** Drops matching transcripts' folds and caches; a read in flight still
+ *  answers but keeps nothing, so no snapshot timer recreates the file. */
+export async function dropTranscripts(
+  match: (filePath: string) => boolean,
+): Promise<void> {
+  for (const key of [...transcriptStates.keys(), ...snapshotTimers.keys()])
+    if (match(key)) forgetTranscript(key);
+  for (const key of transcriptInflight.keys())
+    if (match(key)) droppedInflight.add(key);
+  await deleteSnapshots(match);
 }
 
 /**

@@ -18,6 +18,7 @@ import {
   moveSessionTranscript,
 } from "./providers/claude-code/projects";
 import {
+  inProjectDirs,
   latestActivity,
   listSessions,
   sessionFilePath,
@@ -88,7 +89,15 @@ import {
   stopWorktreeWatch,
   stopAllWorktreeWatches,
 } from "@/main/worktrees/worktree-watcher";
-import { readSessionDelta } from "./providers/claude-code/transcript";
+import {
+  dropTranscripts,
+  readSessionDelta,
+} from "./providers/claude-code/transcript";
+import {
+  loadFindText,
+  saveFindText,
+  sweepSnapshots,
+} from "./providers/claude-code/transcript-cache";
 import { markSessionMovedAway } from "./providers/claude-code/reaper";
 import { getFileContents, getFileView } from "@/main/fs/file-contents";
 import {
@@ -475,6 +484,11 @@ async function archiveWorktreeChatsToProject(
     }),
   );
   await dropChatFoldersFor(worktreeEncoded);
+  const moved = new Set(
+    sessions.map((s) => sessionFilePath(projectEncoded, s.sessionId)),
+  );
+  const inWorktree = inProjectDirs([worktreeEncoded]);
+  await dropTranscripts((p) => inWorktree(p) || moved.has(p));
 }
 
 // ── IPC ─────────────────────────────────────────────────────────────
@@ -538,12 +552,22 @@ const invokeHandlers: {
 
   "projects:setArchived": async (_e, encoded, archived) => {
     await setArchived(encoded, archived);
+    if (archived) {
+      const worktrees = await listWorktrees(encoded);
+      await dropTranscripts(
+        inProjectDirs([encoded, ...worktrees.map((w) => w.encoded)]),
+      );
+    }
     return { ok: true };
   },
   "projects:listSessions": (_e, encoded) => listSessionsForProject(encoded),
-  "sessions:setArchived": async (_e, sessionId, archived) => {
+  "sessions:setArchived": async (_e, encoded, sessionId, archived) => {
     await setSessionArchived(sessionId, archived);
-    if (archived) await removeChatFromFolders(sessionId);
+    if (archived) {
+      await removeChatFromFolders(sessionId);
+      const filePath = sessionFilePath(encoded, sessionId);
+      await dropTranscripts((p) => p === filePath);
+    }
     return { ok: true };
   },
   "sessions:rename": async (_e, sessionId, name) => {
@@ -575,6 +599,8 @@ const invokeHandlers: {
     if (fromEncoded !== toEncoded) {
       markSessionMovedAway(fromEncoded, sessionId);
       await removeChatFromFolders(sessionId);
+      const oldPath = sessionFilePath(fromEncoded, sessionId);
+      await dropTranscripts((p) => p === oldPath);
     }
   },
 
@@ -588,6 +614,11 @@ const invokeHandlers: {
       return null;
     }
   },
+
+  "session:findText:load": (_e, encoded, sessionId, version) =>
+    loadFindText(sessionFilePath(encoded, sessionId), version),
+  "session:findText:save": (_e, encoded, sessionId, version, seq, entries) =>
+    saveFindText(sessionFilePath(encoded, sessionId), version, seq, entries),
 
   "project:diff": async (_e, encoded, subPath = "") =>
     getWorkingTreeDiff(await resolveWorkspaceCwd(encoded, subPath)),
@@ -861,6 +892,7 @@ app.whenReady().then(async () => {
     void startWatching(encoded);
   }
   void startRootWatch();
+  void sweepSnapshots();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();

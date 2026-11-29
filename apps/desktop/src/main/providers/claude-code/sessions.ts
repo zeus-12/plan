@@ -1,5 +1,5 @@
 import { readdir, stat } from "fs/promises";
-import { join } from "path";
+import { join, sep } from "path";
 import { homedir } from "os";
 import { readSessionMeta } from "./transcript";
 import type { SessionListEntry } from "@/common/shared-types";
@@ -16,6 +16,12 @@ export const CLAUDE_PROJECTS_DIR = join(homedir(), ".claude", "projects");
 /** Canonical on-disk path of one session's transcript. */
 export function sessionFilePath(encoded: string, sessionId: string): string {
   return join(CLAUDE_PROJECTS_DIR, encoded, `${sessionId}.jsonl`);
+}
+
+/** Matches any transcript path inside one of the given project dirs. */
+export function inProjectDirs(encodeds: string[]): (path: string) => boolean {
+  const prefixes = encodeds.map((e) => join(CLAUDE_PROJECTS_DIR, e) + sep);
+  return (path) => prefixes.some((prefix) => path.startsWith(prefix));
 }
 
 export interface SessionFile {

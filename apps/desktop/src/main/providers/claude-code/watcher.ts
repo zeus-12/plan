@@ -2,6 +2,7 @@ import { watch, stat } from "fs/promises";
 import { join } from "path";
 import { CLAUDE_PROJECTS_DIR, listSessionFiles } from "./sessions";
 import { clearRelocationGuards, reapRelocatedStub } from "./reaper";
+import { dropTranscripts } from "./transcript";
 import type { SessionEvent } from "@/common/shared-types";
 
 const DEBOUNCE_MS = 300;
@@ -81,7 +82,9 @@ async function runProjectWatch(
           try {
             const s = await stat(filePath);
             if (!s.isFile()) return;
-          } catch {
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code === "ENOENT")
+              await dropTranscripts((p) => p === filePath);
             return;
           }
 

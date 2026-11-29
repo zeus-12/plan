@@ -93,7 +93,7 @@ export interface IpcInvokeContract {
     result: SessionListEntry[];
   };
   "sessions:setArchived": {
-    args: [sessionId: string, archived: boolean];
+    args: [encoded: string, sessionId: string, archived: boolean];
     result: { ok: true };
   };
   "sessions:rename": {
@@ -128,6 +128,23 @@ export interface IpcInvokeContract {
   "session:read": {
     args: [encoded: string, sessionId: string, client?: SessionDeltaClient];
     result: SessionDelta | null;
+  };
+  /** Markdown sources of a chat paired with their rendered text, as saved by
+   *  the renderer build `version`; null when none are saved for it. */
+  "session:findText:load": {
+    args: [encoded: string, sessionId: string, version: string];
+    result: { seq: number; entries: [string, string][] | null };
+  };
+  /** False when the chat was dropped after the load that returned `seq`. */
+  "session:findText:save": {
+    args: [
+      encoded: string,
+      sessionId: string,
+      version: string,
+      seq: number,
+      entries: [string, string][],
+    ];
+    result: boolean;
   };
   /** Kills the source chat's pty, then moves the transcript across projects. */
   "session:move": {
@@ -513,6 +530,8 @@ export const API_INVOKE = {
   ungroupChatFolder: "chatFolders:ungroup",
   moveChatToFolder: "chatFolders:moveChat",
   readSession: "session:read",
+  loadFindText: "session:findText:load",
+  saveFindText: "session:findText:save",
   moveSession: "session:move",
 
   getDiff: "project:diff",

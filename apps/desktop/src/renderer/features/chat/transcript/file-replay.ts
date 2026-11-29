@@ -25,7 +25,7 @@
  */
 
 import type { ConversationMessage } from "@/common/shared-types";
-import { isPlanFilePath } from "./plan-card";
+import { isPlanFilePath } from "./plan-versions";
 
 export interface FileEditOp {
   kind: "edit";

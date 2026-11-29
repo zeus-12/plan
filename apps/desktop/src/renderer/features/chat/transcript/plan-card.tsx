@@ -23,45 +23,9 @@ import { InteractiveDiff } from "@plan/shared/components/diff/interactive-diff";
 import { DiffSettingsControls } from "@plan/shared/components/diff/settings-controls";
 import { useExpandedSeparators } from "@plan/shared/lib/diff/expanded-separators";
 import { useProjectAnnotations } from "@/renderer/features/comments/annotation-store";
+import { formatPlanTime, type PlanVersionInfo } from "./plan-versions";
 
 const EMPTY_ANNOTATIONS: Annotation[] = [];
-
-export interface PlanVersionInfo {
-  text: string;
-  timestamp: string;
-}
-
-// Claude presents a plan by writing it to ~/.claude/plans/<slug>.md (a real
-// Write tool call that executes — and lands in the transcript — immediately),
-// then calls ExitPlanMode. ExitPlanMode is gated behind the user's approval, so
-// its content shows up late/empty; the Write does NOT. So the inline plan card
-// is sourced from the plan file's Write/Edit ops, reconstructed from the
-// transcript, and the gated ExitPlanMode block is hidden entirely.
-const PLANS_PATH_MARKER = "/.claude/plans/";
-
-/** Whether a path is one of Claude's plan files — those writes belong to the
- *  plan card, so the rest of the transcript UI leaves them alone. */
-export function isPlanFilePath(path: string): boolean {
-  return path.includes(PLANS_PATH_MARKER);
-}
-
-/** Defensive parse — the plan markdown, or null if the input isn't a plan. */
-export function parsePlanInput(input: unknown): string | null {
-  if (input == null || typeof input !== "object") return null;
-  const plan = (input as { plan?: unknown }).plan;
-  return typeof plan === "string" && plan.length > 0 ? plan : null;
-}
-
-function formatTime(ts: string): string {
-  const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
 
 interface Props {
   /** All ExitPlanMode versions in the session, in order. */
@@ -75,6 +39,8 @@ interface Props {
   /** The plan's file path (~/.claude/plans/…); enables diff comments. Null when
    *  the card falls back to ExitPlanMode content (no file → read-only diff). */
   planPath: string | null;
+  /** Show the body even while comparing (find is open and searches it). */
+  showBody?: boolean;
 }
 
 export function PlanCard({
@@ -83,6 +49,7 @@ export function PlanCard({
   body,
   encoded,
   planPath,
+  showBody = false,
 }: Props) {
   const [settings, updateSettings] = useDiffSettings();
   const separators = useExpandedSeparators();
@@ -107,7 +74,7 @@ export function PlanCard({
   const total = versions.length;
   const hasPrior = versionIndex > 0;
   const current = versions[versionIndex];
-  const timestamp = formatTime(current?.timestamp ?? "");
+  const timestamp = formatPlanTime(current?.timestamp ?? "");
 
   // One bucket per (file, base→current) pair so switching the compare base never
   // mismatches existing highlights. Null (no file) → diff stays read-only.
@@ -169,9 +136,10 @@ export function PlanCard({
         {timestamp && (
           <span className="text-[var(--text-tertiary)]">· {timestamp}</span>
         )}
-        {hasPrior && (
+        {hasPrior && !showBody && (
           <button
             onClick={() => setComparing((v) => !v)}
+            data-find-skip=""
             className="ml-auto rounded px-1.5 py-0.5 text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-secondary)]"
           >
             {comparing ? "View plan" : "Compare changes"}
@@ -179,10 +147,10 @@ export function PlanCard({
         )}
       </div>
 
-      {comparing && hasPrior ? (
+      {comparing && hasPrior && !showBody ? (
         // The in-card diff owns its own comments (diff annotations); keep the
         // chat's selection handler out of it.
-        <div className="py-2.5" data-anno-skip="">
+        <div className="py-2.5" data-anno-skip="" data-find-skip="">
           {versionIndex > 1 && (
             <div className="mb-2 flex flex-wrap items-center gap-1 px-3 font-[family-name:var(--font-mono)] text-[10px] text-[var(--text-tertiary)]">
               <span>compare with</span>
@@ -195,7 +163,7 @@ export function PlanCard({
                       ? "bg-[var(--accent)] text-[var(--bg)]"
                       : "hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-secondary)]"
                   }`}
-                  title={formatTime(v.timestamp)}
+                  title={formatPlanTime(v.timestamp)}
                 >
                   v{i + 1}
                 </button>

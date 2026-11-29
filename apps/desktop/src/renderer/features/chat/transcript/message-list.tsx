@@ -51,14 +51,31 @@ import {
   type TaskNotification,
 } from "./message-kind";
 import { InterruptedRow } from "./interrupted-row";
-import { AskQuestionCard, parseAskInput } from "./ask-question-card";
+import { AskQuestionCard } from "./ask-question-card";
+import { parseAskInput } from "./ask-question";
+import { PlanCard } from "./plan-card";
+import type { PlanVersionInfo } from "./plan-versions";
 import {
-  PlanCard,
-  isPlanFilePath,
-  parsePlanInput,
-  type PlanVersionInfo,
-} from "./plan-card";
+  asStr,
+  isCardPart,
+  pairToolResults,
+  parseCommandInvocation,
+  planFilePath,
+  planModel,
+  systemMetaHeader,
+  toolHeader,
+  transcriptRows,
+  truncate,
+  type ToolResult,
+} from "./transcript-model";
 import { useRowWindow } from "./row-window";
+import {
+  resolveFindSegments,
+  rowFindSegments,
+  type FindSegment,
+  type FindTextContext,
+} from "./find-text";
+import { markdownTextIndex } from "./markdown-text-index";
 import { findToolRuns, type ToolRun } from "./tool-runs";
 import { TurnFilesStrip, turnFileChangesByRow } from "./turn-files";
 import { parseSendUserFile } from "./sent-file";
@@ -231,10 +248,6 @@ interface EditingAnn {
   pos: { top: number; left: number };
 }
 
-function truncate(s: string, n: number) {
-  return s.length > n ? s.slice(0, n) + "…" : s;
-}
-
 /** A disclosure toggle that no-ops while text is being drag-selected across it —
  *  the mouseup that ends a selection gesture also fires `click`, and expanding a
  *  block mid-selection is never what the user meant. */
@@ -243,54 +256,6 @@ function toggleUnlessSelecting(toggle: () => void): () => void {
     if (window.getSelection()?.isCollapsed === false) return;
     toggle();
   };
-}
-
-function previewInput(input: unknown): string {
-  if (input == null) return "";
-  if (typeof input === "string") return truncate(input, 160);
-  if (typeof input === "object") {
-    const obj = input as Record<string, unknown>;
-    if (typeof obj.file_path === "string") return obj.file_path;
-    if (typeof obj.path === "string") return obj.path;
-    if (typeof obj.command === "string") return truncate(obj.command, 160);
-    if (typeof obj.pattern === "string") return obj.pattern;
-    if (typeof obj.query === "string") return obj.query;
-    if (typeof obj.url === "string") return obj.url;
-    if (typeof obj.prompt === "string") return truncate(obj.prompt, 160);
-  }
-  try {
-    return truncate(JSON.stringify(input), 160);
-  } catch {
-    return "";
-  }
-}
-
-function asStr(v: unknown): string {
-  return typeof v === "string" ? v : "";
-}
-
-/** The plans-dir path a Write/Edit/MultiEdit targets, or null if not one. */
-function planFilePath(p: MessagePart): string | null {
-  if (p.kind !== "tool_use") return null;
-  if (p.tool !== "Write" && p.tool !== "Edit" && p.tool !== "MultiEdit")
-    return null;
-  const fp = (p.input as { file_path?: unknown } | null)?.file_path;
-  return typeof fp === "string" && isPlanFilePath(fp) ? fp : null;
-}
-
-/** Apply one Edit op exactly as the Edit tool does (first occurrence, or all). */
-function applyEdit(
-  content: string,
-  oldStr: string,
-  newStr: string,
-  replaceAll: boolean,
-): string {
-  if (!oldStr) return content;
-  if (replaceAll) return content.split(oldStr).join(newStr);
-  const idx = content.indexOf(oldStr);
-  return idx === -1
-    ? content
-    : content.slice(0, idx) + newStr + content.slice(idx + oldStr.length);
 }
 
 function ToolInputCode({ input }: { input: unknown }) {
@@ -492,55 +457,6 @@ function CopyButton({ getText }: { getText: () => string }) {
       {copied ? <Check size={13} /> : <Copy size={13} />}
     </button>
   );
-}
-
-/**
- * A tool call → a short verb + target for the header line, e.g.
- * Read → ("Read", "file.ts"), Bash → ("Ran", "<description>"). Tools without a
- * special case fall back to the raw tool name + a generic input preview.
- */
-function toolHeader(
-  tool: string,
-  input: unknown,
-): { verb: string; target: string } {
-  const obj =
-    input && typeof input === "object"
-      ? (input as Record<string, unknown>)
-      : {};
-  const fp = asStr(obj.file_path);
-  switch (tool) {
-    case "Read":
-      return { verb: "Read", target: fp ? basename(fp) : "" };
-    case "Edit":
-    case "MultiEdit":
-      return { verb: "Edit", target: fp ? basename(fp) : "" };
-    case "Write":
-      return { verb: "Write", target: fp ? basename(fp) : "" };
-    case "Bash":
-      return {
-        verb: "Ran",
-        target: asStr(obj.description) || truncate(asStr(obj.command), 120),
-      };
-    case "Grep":
-      return { verb: "Grep", target: asStr(obj.pattern) };
-    case "Glob":
-      return { verb: "Glob", target: asStr(obj.pattern) };
-    case "Skill":
-      return { verb: "Skill", target: asStr(obj.skill) };
-    case "SendUserFile": {
-      const call = parseSendUserFile(input);
-      if (!call) return { verb: tool, target: previewInput(input) };
-      return {
-        verb: "Sent",
-        target:
-          call.files.length === 1
-            ? basename(call.files[0])
-            : `${call.files.length} files`,
-      };
-    }
-    default:
-      return { verb: tool, target: previewInput(input) };
-  }
 }
 
 /**
@@ -811,15 +727,6 @@ function getFindHighlights(): { match: Highlight; current: Highlight } | null {
 const ANNO_SKIP = "data-anno-skip";
 const FIND_SKIP = "data-find-skip";
 
-// Outlives the tab, keyed by message object, so a reopened chat isn't re-indexed.
-const findTextCache = new WeakMap<object, string>();
-const INDEX_CHUNK_START = 12;
-const INDEX_CHUNK_MIN = 4;
-const INDEX_CHUNK_MAX = 400;
-// Each chunk re-renders the whole list (~10ms), so a tighter budget means far
-// more chunks and a slower index overall.
-const INDEX_FRAME_BUDGET_MS = 32;
-
 /** The concatenated annotatable text of `root`. */
 const annoText = (root: HTMLElement): string => textOf(root, ANNO_SKIP);
 
@@ -853,11 +760,6 @@ function samePartCover(a: PartCover | null, b: PartCover | null): boolean {
   return a.start === b.start && a.end === b.end;
 }
 
-interface ToolResult {
-  output: string;
-  isError?: boolean;
-}
-
 function mediaUrl(path: string): string {
   // Absolute local path → file:// URL (encodeURI keeps the slashes, escapes
   // spaces in names like ".../CleanShot 2026 ….png").
@@ -889,6 +791,7 @@ function TranscriptImage({
           "flex flex-col justify-center rounded-[10px] border border-dashed border-[var(--border)] px-3 py-2 font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-tertiary)]",
           tiled && IMAGE_TILE,
         )}
+        data-find-skip=""
       >
         Image unavailable
         <div className="truncate">{label}</div>
@@ -1059,50 +962,6 @@ function TaskNotificationBlock({ n }: { n: TaskNotification }) {
       </div>
     </div>
   );
-}
-
-/**
- * A slash-command invocation. Claude Code echoes the command as a user turn
- * whose text is a structured block:
- *   <command-message>grill-me</command-message>
- *   <command-name>/grill-me</command-name>
- *   <command-args>…</command-args>
- * The CLI renders this as a compact `› /grill-me <args>` line, not the raw tag
- * soup — mirror that. (The expanded skill body arrives as a separate isMeta
- * turn, rendered by SystemMetaBlock.)
- */
-function parseCommandInvocation(
-  text: string,
-): { name: string; args: string } | null {
-  const nameMatch = text.match(/<command-name>([\s\S]*?)<\/command-name>/);
-  if (!nameMatch) return null;
-  const argsMatch = text.match(/<command-args>([\s\S]*?)<\/command-args>/);
-  const name = nameMatch[1].trim();
-  return {
-    name: name.startsWith("/") ? name : `/${name}`,
-    args: argsMatch ? argsMatch[1].trim() : "",
-  };
-}
-
-/**
- * Harness-injected turns (isMeta / promptSource:"system") are machinery, not
- * user input: expanded skill bodies, autonomous-loop ticks, context caveats.
- * They render exactly like a tool call (see ToolCallBlock) — a muted verb, a
- * target, a chevron. The *gate* (treat-as-system) is driven by the reliable
- * metadata; only this verb/target is derived from the body, and it falls back
- * to a generic "System" so a mislabel can't hide content.
- */
-function systemMetaHeader(text: string): { verb: string; target: string } {
-  const t = text.trimStart();
-  if (/^#\s*Autonomous loop/i.test(t) || t.includes("Autonomous loop tick")) {
-    return { verb: "Autonomous loop", target: "wakeup tick" };
-  }
-  const skill = t.match(/^Base directory for this skill:\s*(.+)$/m);
-  if (skill) {
-    const slug = skill[1].trim().split("/").filter(Boolean).pop() ?? "skill";
-    return { verb: "Ran skill", target: slug };
-  }
-  return { verb: "System", target: "" };
 }
 
 /**
@@ -1279,12 +1138,14 @@ interface MessagePartViewProps {
   planVersionIndex: number;
   /** Project key — for the plan card's diff comments (shared annotation store). */
   encoded: string;
+  /** A plan revision shows its text, not its diff, so find can match in it. */
+  planShowsBody?: boolean;
 }
 
 /** The rendered content of one part (the kind switch). The selectable host,
  *  highlight painting and click-to-edit live on {@link PartView}, which wraps
  *  this. */
-function renderPartContent({
+export function renderPartContent({
   part,
   message,
   result,
@@ -1293,6 +1154,7 @@ function renderPartContent({
   planVersions,
   planVersionIndex,
   encoded,
+  planShowsBody = false,
 }: MessagePartViewProps): React.ReactNode {
   switch (part.kind) {
     case "text": {
@@ -1397,6 +1259,7 @@ function renderPartContent({
             encoded={encoded}
             planPath={planFilePath(part)}
             body={<MarkdownText text={planText} />}
+            showBody={planShowsBody}
           />
         );
       }
@@ -1557,6 +1420,7 @@ const PartView = memo(
     prev.planVersions === next.planVersions &&
     prev.planVersionIndex === next.planVersionIndex &&
     prev.encoded === next.encoded &&
+    prev.planShowsBody === next.planShowsBody &&
     samePartCover(prev.pendingCover, next.pendingCover) &&
     sameResult(prev.result, next.result),
 );
@@ -1601,25 +1465,12 @@ export const MessageList = memo(function MessageList({
   // virtualization, so natural document flow (and stable scrolling) is intact.
   const deferredMessages = useDeferredValue(messages);
 
-  // Pair tool_result → tool_use (by id) so results render inside their tool
-  // block, and drop the now-empty result-only messages from the timeline.
-  const resultByToolUseId = useMemo(() => {
-    const map = new Map<string, ToolResult>();
-    for (const m of deferredMessages) {
-      for (const p of m.parts) {
-        if (p.kind === "tool_result") {
-          map.set(p.toolUseId, { output: p.output, isError: p.isError });
-        }
-      }
-    }
-    return map;
-  }, [deferredMessages]);
-
+  const resultByToolUseId = useMemo(
+    () => pairToolResults(deferredMessages),
+    [deferredMessages],
+  );
   const items = useMemo(
-    () =>
-      deferredMessages.filter(
-        (m) => !m.parts.every((p) => p.kind === "tool_result"),
-      ),
+    () => transcriptRows(deferredMessages),
     [deferredMessages],
   );
 
@@ -1667,95 +1518,8 @@ export const MessageList = memo(function MessageList({
   // its prose, then what it changed, then the time.
   const turnFilesByRow = useMemo(() => turnFileChangesByRow(items), [items]);
 
-  // The inline plan card is sourced from the plan FILE Claude writes to
-  // ~/.claude/plans/ (see planFilePath): each Write is a new revision, and
-  // Edits/MultiEdits fold into the latest revision's text — all reconstructed
-  // from the transcript so the plan shows the instant the Write lands, not when
-  // ExitPlanMode is approved. `byPart` maps a Write part → its version index
-  // (where the card renders); `hidden` is the Edit/MultiEdit/ExitPlanMode parts
-  // the card subsumes (rendered as nothing). When a session has no plan-file
-  // writes we fall back to ExitPlanMode's own content — the only signal left.
-  const { planVersions, planVersionByPart, hiddenParts } = useMemo(() => {
-    const versions: PlanVersionInfo[] = [];
-    const byPart = new Map<string, number>();
-    const hidden = new Set<string>();
-
-    const hasPlanWrites = deferredMessages.some((m) =>
-      m.parts.some(
-        (p) => p.kind === "tool_use" && p.tool === "Write" && planFilePath(p),
-      ),
-    );
-
-    if (!hasPlanWrites) {
-      for (const m of deferredMessages) {
-        m.parts.forEach((p, i) => {
-          if (p.kind !== "tool_use" || p.tool !== "ExitPlanMode") return;
-          const text = parsePlanInput(p.input);
-          if (text === null) return;
-          byPart.set(`${m.uuid}:${i}`, versions.length);
-          versions.push({ text, timestamp: m.timestamp });
-        });
-      }
-      return {
-        planVersions: versions,
-        planVersionByPart: byPart,
-        hiddenParts: hidden,
-      };
-    }
-
-    const content = new Map<string, string>(); // path → current reconstructed text
-    const lastVersion = new Map<string, number>(); // path → its latest version idx
-    for (const m of deferredMessages) {
-      m.parts.forEach((p, i) => {
-        const key = `${m.uuid}:${i}`;
-        if (p.kind === "tool_use" && p.tool === "ExitPlanMode") {
-          hidden.add(key);
-          return;
-        }
-        const path = planFilePath(p);
-        if (!path || p.kind !== "tool_use") return;
-        const input = (p.input ?? {}) as Record<string, unknown>;
-        if (p.tool === "Write") {
-          const text = asStr(input.content);
-          content.set(path, text);
-          byPart.set(key, versions.length);
-          lastVersion.set(path, versions.length);
-          versions.push({ text, timestamp: m.timestamp });
-          return;
-        }
-        // Edit / MultiEdit refine the file → update the latest revision in place.
-        let text = content.get(path) ?? "";
-        if (p.tool === "Edit") {
-          text = applyEdit(
-            text,
-            asStr(input.old_string),
-            asStr(input.new_string),
-            input.replace_all === true,
-          );
-        } else {
-          const edits = Array.isArray(input.edits) ? input.edits : [];
-          for (const e of edits) {
-            const eo = (e ?? {}) as Record<string, unknown>;
-            text = applyEdit(
-              text,
-              asStr(eo.old_string),
-              asStr(eo.new_string),
-              eo.replace_all === true,
-            );
-          }
-        }
-        content.set(path, text);
-        const vi = lastVersion.get(path);
-        if (vi !== undefined) versions[vi] = { ...versions[vi], text };
-        hidden.add(key);
-      });
-    }
-    return {
-      planVersions: versions,
-      planVersionByPart: byPart,
-      hiddenParts: hidden,
-    };
-  }, [deferredMessages]);
+  const plan = useMemo(() => planModel(deferredMessages), [deferredMessages]);
+  const { planVersions, planVersionByPart, hiddenParts } = plan;
   const [editing, setEditing] = useState<EditingAnn | null>(null);
 
   // Document position of every part, so a comment span can be resolved across
@@ -1817,22 +1581,10 @@ export const MessageList = memo(function MessageList({
     () =>
       findToolRuns(
         items,
-        (m, i, p) => {
-          const key = `${m.uuid}:${i}`;
-          if (hiddenParts.has(key) || planVersionByPart.has(key)) return true;
-          if (p.kind !== "tool_use") return false;
-          if (p.tool === "AskUserQuestion")
-            return parseAskInput(p.input) !== null;
-          if (p.tool === "SendUserFile")
-            return (
-              resultByToolUseId.get(p.id)?.isError !== true &&
-              parseSendUserFile(p.input) !== null
-            );
-          return false;
-        },
+        (m, i, p) => isCardPart(plan, resultByToolUseId, m, i, p),
         { focus: focusView },
       ),
-    [items, hiddenParts, planVersionByPart, resultByToolUseId, focusView],
+    [items, plan, resultByToolUseId, focusView],
   );
   const [openRunKeys, setOpenRunKeys] =
     useState<ReadonlySet<string>>(EMPTY_RUN_KEYS);
@@ -1910,12 +1662,6 @@ export const MessageList = memo(function MessageList({
   // message rail all read this DOM. What varies is which rows are RENDERED:
   // see useRowWindow, which reserves a measured height for the rest.
   const contentRef = useRef<HTMLDivElement>(null);
-  // The find indexer renders a slice at a time to read its text. Declared here
-  // because the window is built before `find` further down.
-  const [findForceRange, setFindForceRange] = useState<{
-    start: number;
-    end: number;
-  } | null>(null);
   const [indexing, setIndexing] = useState(false);
   const followingBottomRef = useRef(true);
   // Offset this component or the row window last put the scroller at — anything
@@ -1930,14 +1676,7 @@ export const MessageList = memo(function MessageList({
     }),
     [],
   );
-  const rowWindow = useRowWindow(
-    parentRef,
-    contentRef,
-    items,
-    findForceRange,
-    indexing,
-    scrollPin,
-  );
+  const rowWindow = useRowWindow(parentRef, contentRef, items, scrollPin);
   // Folding a run resizes the document under the reader. The window's own
   // anchor absorbs that, but only on a pass — so ask for one.
   useLayoutEffect(() => {
@@ -2346,22 +2085,52 @@ export const MessageList = memo(function MessageList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revealAnnNonce]);
 
-  /* ── In-view find (⌘F) ──────────────────────────────────────────────────
-   * Searching used to mount every row so it could read the DOM, which left the
-   * whole transcript rendered for the entire find session — every keystroke
-   * then paid a full style pass (~850ms on 1,792 rows).
-   *
-   * The chat is indexed ONCE instead, in chunks: a slice of rows is rendered,
-   * its real text is read and cached against the message object, the slice is
-   * released. Searching runs on that cache and the transcript stays windowed.
-   * Text still comes from rendered DOM, so `data-find-skip` and markdown output
-   * mean exactly what they did before. The cache outlives this component, so
-   * reopening a chat (or find) doesn't index it again.
-   */
-  const rowText = useRef(findTextCache);
+  // ⌘F searches text built from the transcript (find-text), never rendered
+  // rows; markdown is parsed on a worker from the moment the chat opens.
+  const rowTexts = useRef<string[]>([]);
   const rowStarts = useRef<number[]>([]);
   const [findText, setFindText] = useState("");
-  const [indexCursor, setIndexCursor] = useState(0);
+  const [indexProgress, setIndexProgress] = useState(0);
+  const findCtx = useMemo<FindTextContext>(
+    () => ({
+      plan,
+      results: resultByToolUseId,
+      runOfRow: toolRuns.runOfRow,
+      runs: toolRuns.runs,
+      liveRunKey: liveRun?.key ?? null,
+    }),
+    [plan, resultByToolUseId, toolRuns, liveRun],
+  );
+  const rowSegments = useRef<FindSegment[][]>([]);
+  const mdIndex = useMemo(
+    () => markdownTextIndex(encoded, sessionId ?? null),
+    [encoded, sessionId],
+  );
+  useEffect(() => mdIndex.retain(), [mdIndex]);
+  // Walked in idle time so opening a chat does no per-row work, and the worker
+  // still gets every markdown source long before ⌘F is usually pressed.
+  useEffect(() => {
+    let i = 0;
+    const wanted = new Set<string>();
+    let handle = 0;
+    const step = (deadline: IdleDeadline) => {
+      while (i < items.length && deadline.timeRemaining() > 1) {
+        for (const seg of rowFindSegments(items[i], i, findCtx))
+          if (typeof seg !== "string") wanted.add(seg.md);
+        i++;
+      }
+      if (i < items.length) handle = requestIdleCallback(step);
+      else mdIndex.want(wanted, !working);
+    };
+    handle = requestIdleCallback(step);
+    return () => cancelIdleCallback(handle);
+  }, [items, findCtx, mdIndex, working]);
+  // What a painted row really showed where it differs from the data, keyed by
+  // the data text it replaced so a later change to that row drops it.
+  const rowOverrides = useRef(
+    new WeakMap<object, { data: string; live: string }>(),
+  );
+  const [overrideNonce, setOverrideNonce] = useState(0);
 
   /** Which row a global offset falls in. */
   const rowOfOffset = useCallback((offset: number) => {
@@ -2409,87 +2178,56 @@ export const MessageList = memo(function MessageList({
   const [findReveal, setFindReveal] = useState(0);
   const [findPaintNonce, setFindPaintNonce] = useState(0);
 
-  // Sized from how long the last chunk really took. Cursor and range are set
-  // together so a chunk costs one render, not two.
-  const indexChunk = useRef(INDEX_CHUNK_START);
-  const chunkStartedAt = useRef(0);
-  const itemCount = items.length;
-  const startChunk = useCallback(
-    (start: number) => {
-      chunkStartedAt.current = performance.now();
-      setIndexCursor(start);
-      setFindForceRange({
-        start,
-        end: Math.min(start + indexChunk.current, itemCount),
-      });
-    },
-    [itemCount],
-  );
-
-  const rebuildFindText = useCallback(() => {
-    let acc = 0;
-    const starts: number[] = [];
-    const parts: string[] = [];
-    for (const m of items) {
-      starts.push(acc);
-      const t = rowText.current.get(m) ?? "";
-      parts.push(t);
-      acc += t.length + 1; // newline separator keeps a match inside one row
-    }
-    rowStarts.current = starts;
-    setFindText(parts.join("\n"));
-  }, [items]);
-
-  // Index when find opens, and only the rows not already cached.
+  const [mdVersion, setMdVersion] = useState(0);
+  useEffect(() => {
+    if (!find.open) return;
+    return mdIndex.subscribe(() => setMdVersion((v) => v + 1));
+  }, [find.open, mdIndex]);
   useEffect(() => {
     if (!find.open) {
       setIndexing(false);
-      setFindForceRange(null);
       return;
     }
-    const firstMissing = items.findIndex((m) => !rowText.current.has(m));
-    if (firstMissing === -1) {
-      rebuildFindText();
+    const segments = items.map((m, i) => rowFindSegments(m, i, findCtx));
+    const wanted = new Set<string>();
+    for (const segs of segments)
+      for (const seg of segs) if (typeof seg !== "string") wanted.add(seg.md);
+    mdIndex.want(wanted, !working);
+    rowSegments.current = segments;
+    let total = 0;
+    let missing = 0;
+    const texts: string[] = [];
+    for (let i = 0; i < items.length; i++) {
+      let t = "";
+      for (const seg of segments[i]) {
+        if (typeof seg === "string") {
+          t += seg;
+          continue;
+        }
+        total++;
+        const md = mdIndex.get(seg.md);
+        if (md !== undefined) t += md;
+        else if (!mdIndex.failed(seg.md)) missing++;
+      }
+      const o = rowOverrides.current.get(items[i]);
+      texts.push(o && o.data === t ? o.live : t);
+    }
+    if (missing > 0) {
+      setIndexing(true);
+      setIndexProgress((total - missing) / Math.max(1, total));
       return;
     }
-    startChunk(firstMissing);
-    setIndexing(true);
-  }, [find.open, items, rebuildFindText, startChunk]);
-
-  // Harvest the slice that was just rendered, then move on. A layout effect, so
-  // a chunk is read before it can be released again.
-  useLayoutEffect(() => {
-    const range = findForceRange;
-    if (!range || !indexing) return;
-    const content = contentRef.current;
-    if (!content) return;
-    const rows = content.querySelectorAll<HTMLElement>("[data-msg-row]");
-    for (let i = range.start; i < range.end && i < rows.length; i++) {
-      const m = items[i];
-      if (!m || rowText.current.has(m)) continue;
-      rowText.current.set(m, textOf(rows[i], FIND_SKIP));
+    const starts: number[] = [];
+    let acc = 0;
+    for (const t of texts) {
+      starts.push(acc);
+      acc += t.length + 1; // newline separator keeps a match inside one row
     }
-    const took = performance.now() - chunkStartedAt.current;
-    const rendered = range.end - range.start;
-    indexChunk.current = Math.min(
-      INDEX_CHUNK_MAX,
-      Math.max(
-        INDEX_CHUNK_MIN,
-        Math.round((rendered * INDEX_FRAME_BUDGET_MS) / Math.max(took, 1)),
-      ),
-    );
-    const nextMissing = items.findIndex(
-      (m, i) => i >= range.end && !rowText.current.has(m),
-    );
-    if (range.end >= items.length || nextMissing === -1) {
-      setIndexing(false);
-      setFindForceRange(null);
-      rebuildFindText();
-      return;
-    }
-    const raf = requestAnimationFrame(() => startChunk(nextMissing));
-    return () => cancelAnimationFrame(raf);
-  }, [findForceRange, indexing, items, rebuildFindText, startChunk]);
+    rowTexts.current = texts;
+    rowStarts.current = starts;
+    setIndexing(false);
+    setFindText(texts.join("\n"));
+  }, [find.open, items, findCtx, working, mdIndex, mdVersion, overrideNonce]);
 
   /** A DOM Range for a match, when its row is rendered. */
   const rangeForMatch = useCallback(
@@ -2521,16 +2259,23 @@ export const MessageList = memo(function MessageList({
     const base = content.offsetTop;
     const top = root.scrollTop - root.clientHeight;
     const bottom = root.scrollTop + 2 * root.clientHeight;
-    // A row's text can change without its message changing (an answered
-    // question card), so painted rows are re-checked against the index.
+    // A painted row that differs from its indexed text wins, and the search
+    // reruns rather than highlighting the wrong characters.
     const verified = new Map<number, boolean>();
     const current = (rowIdx: number, el: HTMLElement) => {
       let ok = verified.get(rowIdx);
       if (ok === undefined) {
         const m = items[rowIdx];
         const live = textOf(el, FIND_SKIP);
-        ok = !!m && rowText.current.get(m) === live;
-        if (m && !ok) rowText.current.set(m, live);
+        const indexed = rowTexts.current[rowIdx];
+        ok = !!m && indexed === live;
+        if (m && !ok) {
+          const data = resolveFindSegments(
+            rowSegments.current[rowIdx] ?? [],
+            (src) => mdIndex.get(src) ?? "",
+          );
+          rowOverrides.current.set(m, { data, live });
+        }
         verified.set(rowIdx, ok);
       }
       return ok;
@@ -2553,7 +2298,7 @@ export const MessageList = memo(function MessageList({
       const r = rangeForMatch(m);
       if (r) (i === find.current ? hl.current : hl.match).add(r);
     });
-    if (stale) rebuildFindText();
+    if (stale) setOverrideNonce((n) => n + 1);
   }, [
     find.open,
     find.matches,
@@ -2563,7 +2308,7 @@ export const MessageList = memo(function MessageList({
     rowOfOffset,
     rangeForMatch,
     items,
-    rebuildFindText,
+    mdIndex,
   ]);
 
   // Repaint the band as the reader scrolls, so matches appear as they arrive.
@@ -2674,7 +2419,7 @@ export const MessageList = memo(function MessageList({
           rightPx={48}
           status={
             indexing
-              ? `Indexing ${Math.min(99, Math.round((indexCursor / Math.max(1, items.length)) * 100))}%`
+              ? `Indexing ${Math.min(99, Math.round(indexProgress * 100))}%`
               : undefined
           }
         />
@@ -2701,9 +2446,8 @@ export const MessageList = memo(function MessageList({
             {items.map((m, idx) => {
               const runIndex = toolRuns.runOfRow[idx];
               const run = runIndex >= 0 ? toolRuns.runs[runIndex] : null;
-              // Find reads the rendered rows, so it holds every run open for as
-              // long as the widget is up — otherwise a search would quietly
-              // stop covering the folded parts of the chat.
+              // Find searches every run's rows, so it holds them all open for
+              // as long as the widget is up, or a match could not be shown.
               const runOpen =
                 !run ||
                 find.open ||
@@ -2843,6 +2587,7 @@ export const MessageList = memo(function MessageList({
                             }
                             planVersionIndex={planVersionIndex}
                             encoded={encoded}
+                            planShowsBody={planVersionIndex >= 0 && find.open}
                           />
                         );
                       });

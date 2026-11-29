@@ -900,7 +900,11 @@ function ProjectWorkspaceImpl({
 
   const handleSetSessionArchived = useCallback(
     async (sessionId: string, archived: boolean) => {
-      await window.electronAPI.setSessionArchived(sessionId, archived);
+      await window.electronAPI.setSessionArchived(
+        project.encoded,
+        sessionId,
+        archived,
+      );
       // Archiving puts a chat away, so free its resources: kill the connected
       // `claude` pty if one exists (a no-op otherwise). The terminal:exit event
       // then drops it from openedIds. No hidden Claude left running for it.
