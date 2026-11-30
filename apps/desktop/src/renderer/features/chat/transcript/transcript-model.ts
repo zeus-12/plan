@@ -8,10 +8,7 @@ import {
 } from "./plan-versions";
 import { parseSendUserFile } from "./sent-file";
 
-export interface ToolResult {
-  output: string;
-  isError?: boolean;
-}
+export type ToolResult = Extract<MessagePart, { kind: "tool_result" }>;
 
 export function truncate(s: string, n: number) {
   return s.length > n ? s.slice(0, n) + "…" : s;
@@ -151,9 +148,7 @@ export function pairToolResults(
   const map = new Map<string, ToolResult>();
   for (const m of messages) {
     for (const p of m.parts) {
-      if (p.kind === "tool_result") {
-        map.set(p.toolUseId, { output: p.output, isError: p.isError });
-      }
+      if (p.kind === "tool_result") map.set(p.toolUseId, p);
     }
   }
   return map;

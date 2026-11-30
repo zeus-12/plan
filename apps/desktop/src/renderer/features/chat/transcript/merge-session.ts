@@ -76,6 +76,7 @@ function samePart(a: MessagePart, b: MessagePart): boolean {
       const tb = b as Extract<MessagePart, { kind: "tool_result" }>;
       return (
         a.toolUseId === tb.toolUseId &&
+        a.digest === tb.digest &&
         a.output === tb.output &&
         a.isError === tb.isError
       );

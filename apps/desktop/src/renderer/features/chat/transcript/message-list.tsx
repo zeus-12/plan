@@ -82,13 +82,17 @@ import { parseSendUserFile } from "./sent-file";
 import { SentFileBlock } from "./sent-file-row";
 import {
   ToolPreviewCard,
-  hasImageResult,
   readResultPreview,
   resultImagePreview,
   toolPreview,
   useToolPreviewHover,
 } from "./tool-preview-card";
 import { SessionCwdContext } from "./session-cwd";
+import {
+  ToolOutputContext,
+  useToolOutput,
+  type ReadToolOutput,
+} from "./tool-output";
 import { useChatFocusView } from "../chat-view-settings";
 import { chatTerminalId } from "@/common/terminal-ids";
 import {
@@ -367,8 +371,16 @@ const USER_MESSAGE_FADE =
  * toggle. Overflow is measured off the content's scrollHeight (the full,
  * un-clamped height), so the toggle stays correct in both states.
  */
-function CollapsibleUserMessage({ children }: { children: React.ReactNode }) {
-  const [expanded, setExpanded] = useState(false);
+function CollapsibleUserMessage({
+  reveal,
+  children,
+}: {
+  // Holds find's current match, which must not sit in the clipped tail.
+  reveal: boolean;
+  children: React.ReactNode;
+}) {
+  const [userExpanded, setExpanded] = useState(false);
+  const expanded = userExpanded || reveal;
   const [overflowing, setOverflowing] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -400,7 +412,7 @@ function CollapsibleUserMessage({ children }: { children: React.ReactNode }) {
       </div>
       {overflowing && (
         <button
-          onClick={toggleUnlessSelecting(() => setExpanded((v) => !v))}
+          onClick={toggleUnlessSelecting(() => setExpanded(!expanded))}
           aria-label={expanded ? "Show less" : "Show more"}
           title={expanded ? "Show less" : "Show more"}
           // Parked inside the ramp while clipped, so the tail dissolving into
@@ -478,32 +490,33 @@ function ToolCallBlock({
   const inputPreview = useMemo(() => toolPreview(tool, input), [tool, input]);
   const hover = useToolPreviewHover();
 
-  // The base64 in an image result is megabytes, and a Read's result has to be
-  // reparsed out of its "cat -n" text; do either only once something is about
-  // to show it, and keep it for as long as this row lives.
-  const hasImages = hasImageResult(result?.output);
+  // The output is read, and its base64 or "cat -n" text parsed, only once
+  // something is about to show it; it's kept for as long as this row lives.
+  const hasImages = !!result?.images;
   const canReadPreview = tool === "Read" && !!result && !result.isError;
-  const [previewWanted, setPreviewWanted] = useState(false);
+  const [previewRequest, setPreviewRequest] = useState(0);
+  const previewWanted = previewRequest > 0;
+  const output = useToolOutput(result, previewRequest);
   const path = asStr(
     input && typeof input === "object"
       ? (input as Record<string, unknown>).file_path
       : "",
   );
   const imagePreview = useMemo(
-    () => (previewWanted ? resultImagePreview(path, result?.output) : null),
-    [previewWanted, path, result?.output],
+    () => (previewWanted && output ? resultImagePreview(path, output) : null),
+    [previewWanted, path, output],
   );
   const readPreview = useMemo(
     () =>
-      previewWanted && canReadPreview
-        ? readResultPreview(path, input, result?.output)
+      previewWanted && canReadPreview && output
+        ? readResultPreview(path, input, output)
         : null,
-    [previewWanted, canReadPreview, path, input, result?.output],
+    [previewWanted, canReadPreview, path, input, output],
   );
 
   const preview = imagePreview ?? readPreview ?? inputPreview;
   const hoverable = hasImages || canReadPreview || !!inputPreview;
-  const showPreview = () => setPreviewWanted(true);
+  const showPreview = () => setPreviewRequest((n) => n + 1);
 
   return (
     <div>
@@ -550,9 +563,13 @@ function ToolCallBlock({
               </div>
               {imagePreview ? (
                 <ResultImages srcs={imagePreview.srcs} label={path} />
-              ) : (
-                <CodeBody text={result.output} />
-              )}
+              ) : output != null ? (
+                <CodeBody text={output} />
+              ) : output === null ? (
+                <div className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-tertiary)]">
+                  Output unavailable
+                </div>
+              ) : null}
             </div>
           )}
         </div>
@@ -726,6 +743,50 @@ function getFindHighlights(): { match: Highlight; current: Highlight } | null {
  */
 const ANNO_SKIP = "data-anno-skip";
 const FIND_SKIP = "data-find-skip";
+
+// Built in one pass from one `items`, so a match's offset, its row and that
+// row's text always come from the same transcript.
+interface FindIndex {
+  items: ConversationMessage[];
+  segments: FindSegment[][];
+  texts: string[];
+  starts: number[];
+  text: string;
+  // Rows with markdown the parser threw on, so partly unsearchable.
+  failed: number;
+}
+
+function rowOfOffset(starts: number[], offset: number): number {
+  let lo = 0;
+  let hi = starts.length - 1;
+  let ans = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (starts[mid] <= offset) {
+      ans = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return ans;
+}
+
+function mountedRows(
+  content: HTMLElement,
+): (row: number) => HTMLElement | null {
+  const rows = content.querySelectorAll<HTMLElement>("[data-msg-row]");
+  const first = Number(rows[0]?.dataset.row);
+  return (row) => rows[row - first] ?? null;
+}
+
+function rangeForMatch(
+  index: FindIndex,
+  rowEl: HTMLElement,
+  m: { start: number; end: number },
+): Range | null {
+  if (rowEl.children.length === 0) return null;
+  const base = index.starts[rowOfOffset(index.starts, m.start)];
+  return rangeForOffsets(rowEl, m.start - base, m.end - base, FIND_SKIP);
+}
 
 /** The concatenated annotatable text of `root`. */
 const annoText = (root: HTMLElement): string => textOf(root, ANNO_SKIP);
@@ -1428,7 +1489,9 @@ const PartView = memo(
 function sameResult(a?: ToolResult, b?: ToolResult): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  return a.output === b.output && a.isError === b.isError;
+  return (
+    a.digest === b.digest && a.output === b.output && a.isError === b.isError
+  );
 }
 
 // Stable reference for non-plan parts so the memoized part view doesn't re-render
@@ -1456,6 +1519,19 @@ export const MessageList = memo(function MessageList({
   onSendKeys,
 }: Props) {
   const parentRef = useRef<HTMLDivElement>(null);
+  const readToolOutput = useMemo<ReadToolOutput | null>(
+    () =>
+      sessionId
+        ? (r) =>
+            window.electronAPI.readToolOutput(
+              encoded,
+              sessionId,
+              r.toolUseId,
+              r.digest,
+            )
+        : null,
+    [encoded, sessionId],
+  );
 
   // Building the whole transcript (markdown for every text part) is the cost
   // that froze the pane on a chat switch. Defer it: React keeps showing the
@@ -1658,30 +1734,26 @@ export const MessageList = memo(function MessageList({
     return out;
   }, [items]);
 
-  // Every row stays mounted — find, comment selection, annotations and the
-  // message rail all read this DOM. What varies is which rows are RENDERED:
-  // see useRowWindow, which reserves a measured height for the rest.
+  // The DOM holds the rows from the window's mountStart down; useRowWindow
+  // renders the ones near the viewport and reserves height for the rest.
   const contentRef = useRef<HTMLDivElement>(null);
-  const [indexing, setIndexing] = useState(false);
   const followingBottomRef = useRef(true);
   // Offset this component or the row window last put the scroller at — anything
   // else is someone else moving it (see onScroll).
   const appliedScrollRef = useRef(-1);
+  // False until the restore has put the scroller where this open lands; before
+  // that its offset is the pane's default, not a place the reader is.
+  const placedRef = useRef(false);
   const scrollPin = useMemo(
     () => ({
       following: () => followingBottomRef.current,
+      placed: () => placedRef.current,
       wrote: (top: number) => {
         appliedScrollRef.current = top;
       },
     }),
     [],
   );
-  const rowWindow = useRowWindow(parentRef, contentRef, items, scrollPin);
-  // Folding a run resizes the document under the reader. The window's own
-  // anchor absorbs that, but only on a pass — so ask for one.
-  useLayoutEffect(() => {
-    rowWindow.schedule();
-  }, [openRunKeys, fullRunKeys, rowWindow.schedule]);
   const scrollKey = sessionId ? chatScrollKey(encoded, sessionId) : null;
   const chatId = sessionId ? chatTerminalId(encoded, sessionId) : null;
   const scrollKeyRef = useRef<string | null>(null);
@@ -1694,6 +1766,30 @@ export const MessageList = memo(function MessageList({
     savedRef.current = scrollKey ? getChatScroll(scrollKey) : null;
     followingBottomRef.current = savedRef.current?.atBottom ?? true;
   }
+  // Rows a folded run hides take no space; read at render, after `find`.
+  const foldedAwayRef = useRef<(i: number) => boolean>(() => false);
+  const foldedAway = useCallback((i: number) => foldedAwayRef.current(i), []);
+  // Where the open lands decides which rows start mounted: the saved anchor,
+  // the newest reply (an unread open lands there), or the end.
+  const [openRow] = useState(() => {
+    const at = (uuid: string | null | undefined) =>
+      uuid ? items.findIndex((m) => m.uuid === uuid) : -1;
+    const targets = [items.length - 1, at(latestReplyUuid)];
+    const saved = savedRef.current;
+    if (saved && !saved.atBottom) targets.push(at(saved.anchorUuid));
+    return Math.min(...targets.filter((i) => i >= 0));
+  });
+  const rowWindow = useRowWindow(parentRef, contentRef, items, scrollPin, {
+    initial: openRow,
+    empty: foldedAway,
+  });
+  const rowWindowRef = useRef(rowWindow);
+  rowWindowRef.current = rowWindow;
+  // Folding a run resizes the document under the reader. The window's own
+  // anchor absorbs that, but only on a pass — so ask for one.
+  useLayoutEffect(() => {
+    rowWindow.schedule();
+  }, [openRunKeys, fullRunKeys, rowWindow.schedule]);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
 
@@ -1714,6 +1810,8 @@ export const MessageList = memo(function MessageList({
   }, [visible]);
 
   const [showScrollDown, setShowScrollDown] = useState(false);
+  const mountRowRef = useRef(rowWindow.mountRow);
+  mountRowRef.current = rowWindow.mountRow;
 
   // Where the restore wants the scroller, applied against the CURRENT layout.
   const applyScrollTarget = useCallback(() => {
@@ -1723,6 +1821,7 @@ export const MessageList = memo(function MessageList({
     if (followingBottomRef.current) {
       el.scrollTop = el.scrollHeight;
     } else if (!pos) {
+      placedRef.current = true;
       return;
     } else {
       const row = pos.anchorUuid
@@ -1731,6 +1830,8 @@ export const MessageList = memo(function MessageList({
           )
         : null;
       if (!row) {
+        // Not mounted yet: it will be by the next pass of the restore.
+        if (pos.anchorUuid && !mountRowRef.current(pos.anchorUuid)) return;
         el.scrollTop = pos.scrollTop;
       } else {
         const want = pos.anchorOffset - (pos.scrollTop - pos.anchorScrollTop);
@@ -1742,6 +1843,7 @@ export const MessageList = memo(function MessageList({
       }
     }
     appliedScrollRef.current = el.scrollTop;
+    placedRef.current = true;
   }, []);
 
   // A restore has to survive the transcript settling: rows are
@@ -1784,7 +1886,10 @@ export const MessageList = memo(function MessageList({
   // Restore on mount and every time the pane comes back on screen — a hidden
   // pane has no layout box, so the browser drops its scroll offset.
   useLayoutEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      placedRef.current = false;
+      return;
+    }
     // Consumed on every pass, so a flag left by an open that never built a pane
     // (the chat was opened in a workspace that stayed off screen) can't be
     // applied to some later one.
@@ -2087,10 +2192,8 @@ export const MessageList = memo(function MessageList({
 
   // ⌘F searches text built from the transcript (find-text), never rendered
   // rows; markdown is parsed on a worker from the moment the chat opens.
-  const rowTexts = useRef<string[]>([]);
-  const rowStarts = useRef<number[]>([]);
-  const [findText, setFindText] = useState("");
-  const [indexProgress, setIndexProgress] = useState(0);
+  const [findIndex, setFindIndex] = useState<FindIndex | null>(null);
+  const [indexProgress, setIndexProgress] = useState<number | null>(null);
   const findCtx = useMemo<FindTextContext>(
     () => ({
       plan,
@@ -2101,7 +2204,6 @@ export const MessageList = memo(function MessageList({
     }),
     [plan, resultByToolUseId, toolRuns, liveRun],
   );
-  const rowSegments = useRef<FindSegment[][]>([]);
   const mdIndex = useMemo(
     () => markdownTextIndex(encoded, sessionId ?? null),
     [encoded, sessionId],
@@ -2132,49 +2234,19 @@ export const MessageList = memo(function MessageList({
   );
   const [overrideNonce, setOverrideNonce] = useState(0);
 
-  /** Which row a global offset falls in. */
-  const rowOfOffset = useCallback((offset: number) => {
-    const st = rowStarts.current;
-    let lo = 0;
-    let hi = st.length - 1;
-    let ans = 0;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (st[mid] <= offset) {
-        ans = mid;
-        lo = mid + 1;
-      } else hi = mid - 1;
-    }
-    return ans;
-  }, []);
-
   // Start at the match nearest what the reader is looking at, the way an editor
   // does, instead of jumping to the top of the chat on every keystroke.
-  const pickNearest = useCallback((matches: { start: number }[]) => {
-    const el = parentRef.current;
-    if (!el || matches.length === 0) return 0;
-    const rows =
-      contentRef.current?.querySelectorAll<HTMLElement>("[data-msg-row]");
-    if (!rows || rows.length === 0) return 0;
-    const base = contentRef.current?.offsetTop ?? 0;
-    const top = el.scrollTop;
-    // First row at or below the viewport top, by its real position.
-    let lo = 0;
-    let hi = rows.length - 1;
-    let firstVisible = 0;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (rows[mid].offsetTop - base + rows[mid].offsetHeight > top) {
-        firstVisible = mid;
-        hi = mid - 1;
-      } else lo = mid + 1;
-    }
-    const wantOffset = rowStarts.current[firstVisible] ?? 0;
-    const at = matches.findIndex((m) => m.start >= wantOffset);
-    return at === -1 ? matches.length - 1 : at;
-  }, []);
+  const pickNearest = useCallback(
+    (matches: { start: number }[]) => {
+      if (!findIndex || matches.length === 0) return 0;
+      const want = findIndex.starts[rowWindowRef.current.rowAtTop()] ?? 0;
+      const at = matches.findIndex((m) => m.start >= want);
+      return at === -1 ? matches.length - 1 : at;
+    },
+    [findIndex],
+  );
 
-  const find = useTextFind(findText, pickNearest);
+  const find = useTextFind(findIndex?.text ?? "", pickNearest);
   const [findReveal, setFindReveal] = useState(0);
   const [findPaintNonce, setFindPaintNonce] = useState(0);
 
@@ -2185,7 +2257,7 @@ export const MessageList = memo(function MessageList({
   }, [find.open, mdIndex]);
   useEffect(() => {
     if (!find.open) {
-      setIndexing(false);
+      setIndexProgress(null);
       return;
     }
     const segments = items.map((m, i) => rowFindSegments(m, i, findCtx));
@@ -2193,12 +2265,13 @@ export const MessageList = memo(function MessageList({
     for (const segs of segments)
       for (const seg of segs) if (typeof seg !== "string") wanted.add(seg.md);
     mdIndex.want(wanted, !working);
-    rowSegments.current = segments;
     let total = 0;
     let missing = 0;
+    let failed = 0;
     const texts: string[] = [];
     for (let i = 0; i < items.length; i++) {
       let t = "";
+      let rowFailed = false;
       for (const seg of segments[i]) {
         if (typeof seg === "string") {
           t += seg;
@@ -2207,13 +2280,14 @@ export const MessageList = memo(function MessageList({
         total++;
         const md = mdIndex.get(seg.md);
         if (md !== undefined) t += md;
-        else if (!mdIndex.failed(seg.md)) missing++;
+        else if (mdIndex.failed(seg.md)) rowFailed = true;
+        else missing++;
       }
+      if (rowFailed) failed++;
       const o = rowOverrides.current.get(items[i]);
       texts.push(o && o.data === t ? o.live : t);
     }
     if (missing > 0) {
-      setIndexing(true);
       setIndexProgress((total - missing) / Math.max(1, total));
       return;
     }
@@ -2223,25 +2297,23 @@ export const MessageList = memo(function MessageList({
       starts.push(acc);
       acc += t.length + 1; // newline separator keeps a match inside one row
     }
-    rowTexts.current = texts;
-    rowStarts.current = starts;
-    setIndexing(false);
-    setFindText(texts.join("\n"));
+    setIndexProgress(null);
+    setFindIndex({
+      items,
+      segments,
+      texts,
+      starts,
+      text: texts.join("\n"),
+      failed,
+    });
   }, [find.open, items, findCtx, working, mdIndex, mdVersion, overrideNonce]);
+  // Offsets only mean something against the rows the index was built from.
+  const liveIndex = findIndex?.items === items ? findIndex : null;
 
-  /** A DOM Range for a match, when its row is rendered. */
-  const rangeForMatch = useCallback(
-    (m: { start: number; end: number }) => {
-      const content = contentRef.current;
-      if (!content) return null;
-      const row = rowOfOffset(m.start);
-      const el = content.querySelectorAll<HTMLElement>("[data-msg-row]")[row];
-      if (!el || el.children.length === 0) return null;
-      const base = rowStarts.current[row] ?? 0;
-      return rangeForOffsets(el, m.start - base, m.end - base, FIND_SKIP);
-    },
-    [rowOfOffset],
-  );
+  const findRow =
+    find.open && liveIndex && find.current >= 0
+      ? rowOfOffset(liveIndex.starts, find.matches[find.current].start)
+      : -1;
 
   // Paint the matches near the viewport. Every range added to a Highlight
   // invalidates paint document-wide, so a broad query in a long chat costs
@@ -2251,11 +2323,11 @@ export const MessageList = memo(function MessageList({
     if (!hl) return;
     hl.match.clear();
     hl.current.clear();
-    if (!find.open) return;
+    if (!find.open || !liveIndex) return;
     const root = parentRef.current;
     const content = contentRef.current;
     if (!root || !content) return;
-    const rows = content.querySelectorAll<HTMLElement>("[data-msg-row]");
+    const rowEl = mountedRows(content);
     const base = content.offsetTop;
     const top = root.scrollTop - root.clientHeight;
     const bottom = root.scrollTop + 2 * root.clientHeight;
@@ -2265,16 +2337,14 @@ export const MessageList = memo(function MessageList({
     const current = (rowIdx: number, el: HTMLElement) => {
       let ok = verified.get(rowIdx);
       if (ok === undefined) {
-        const m = items[rowIdx];
         const live = textOf(el, FIND_SKIP);
-        const indexed = rowTexts.current[rowIdx];
-        ok = !!m && indexed === live;
-        if (m && !ok) {
+        ok = liveIndex.texts[rowIdx] === live;
+        if (!ok) {
           const data = resolveFindSegments(
-            rowSegments.current[rowIdx] ?? [],
+            liveIndex.segments[rowIdx],
             (src) => mdIndex.get(src) ?? "",
           );
-          rowOverrides.current.set(m, { data, live });
+          rowOverrides.current.set(liveIndex.items[rowIdx], { data, live });
         }
         verified.set(rowIdx, ok);
       }
@@ -2282,8 +2352,8 @@ export const MessageList = memo(function MessageList({
     };
     let stale = false;
     find.matches.forEach((m, i) => {
-      const rowIdx = rowOfOffset(m.start);
-      const el = rows[rowIdx];
+      const rowIdx = rowOfOffset(liveIndex.starts, m.start);
+      const el = rowEl(rowIdx);
       if (!el || el.children.length === 0) return;
       const elTop = el.offsetTop - base;
       if (
@@ -2295,7 +2365,7 @@ export const MessageList = memo(function MessageList({
         stale = true;
         return;
       }
-      const r = rangeForMatch(m);
+      const r = rangeForMatch(liveIndex, el, m);
       if (r) (i === find.current ? hl.current : hl.match).add(r);
     });
     if (stale) setOverrideNonce((n) => n + 1);
@@ -2303,11 +2373,8 @@ export const MessageList = memo(function MessageList({
     find.open,
     find.matches,
     find.current,
-    findText,
     findPaintNonce,
-    rowOfOffset,
-    rangeForMatch,
-    items,
+    liveIndex,
     mdIndex,
   ]);
 
@@ -2335,37 +2402,50 @@ export const MessageList = memo(function MessageList({
   // is what made the chat jump to another message mid-word.
   const revealedSeq = useRef(0);
   useEffect(() => {
-    if (!find.open || find.current < 0 || indexing) return;
+    if (!find.open || find.current < 0 || !liveIndex) return;
     // Only an INCREASE means the reader just pressed next/prev. Comparing
     // against zero replays the previous session's last jump on reopen.
     if (find.navSeq === revealedSeq.current) return;
     revealedSeq.current = find.navSeq;
     const m = find.matches[find.current];
     const root = parentRef.current;
-    if (!m || !root) return;
-    const rowIdx = rowOfOffset(m.start);
-    const message = items[rowIdx] as { uuid?: string } | undefined;
-    const uuid = message?.uuid;
+    const content = contentRef.current;
+    if (!m || !root || !content) return;
+    const rowIdx = rowOfOffset(liveIndex.starts, m.start);
+    const uuid = liveIndex.items[rowIdx]?.uuid;
     let tries = 0;
     let raf = 0;
+    // Said before the move: a resize can land before its scroll event does,
+    // and would pin a reader still marked as following back to the bottom.
+    const leaveBottom = () => {
+      followingBottomRef.current = false;
+      settleUntilRef.current = 0;
+    };
     const settle = () => {
-      const r = rangeForMatch(m);
+      const el = mountedRows(content)(rowIdx);
+      const r = el ? rangeForMatch(liveIndex, el, m) : null;
       const rect = r?.getBoundingClientRect();
-      if (rect && rect.height > 0) {
+      if (el && rect && rect.height > 0) {
         const pr = root.getBoundingClientRect();
-        if (rect.top < pr.top || rect.bottom > pr.bottom) {
-          root.scrollTop += rect.top - pr.top - pr.height / 2 + rect.height / 2;
+        if (uuid && (rect.top < pr.top || rect.bottom > pr.bottom)) {
+          // Pinned by its row, so rows above it rendering can't push it away.
+          const inRow = rect.top - el.getBoundingClientRect().top;
+          leaveBottom();
+          rowWindow.scrollToRow(uuid, pr.height / 2 - rect.height / 2 - inRow);
         }
         setFindPaintNonce((n) => n + 1);
         return;
       }
-      if (tries === 0 && uuid) rowWindow.scrollToRow(uuid);
+      if (tries === 0 && uuid) {
+        leaveBottom();
+        rowWindow.scrollToRow(uuid);
+      }
       if (tries++ < 20) raf = requestAnimationFrame(settle);
     };
     raf = requestAnimationFrame(settle);
     return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [find.open, find.navSeq, indexing]);
+  }, [find.open, find.navSeq, liveIndex]);
 
   // Clear the painted highlights when this component unmounts.
   useEffect(() => {
@@ -2400,6 +2480,24 @@ export const MessageList = memo(function MessageList({
     return () => window.removeEventListener("keydown", handler);
   }, [visible, find]);
 
+  // Find searches every run's rows, so it holds them all open for as long as
+  // the widget is up, or a match could not be shown.
+  const runIsOpen = (run: (typeof toolRuns.runs)[number] | null) =>
+    !run || find.open || openRunKeys.has(run.key) || forcedRunKeys.has(run.key);
+  const isFoldedAway = (idx: number) => {
+    const runIndex = toolRuns.runOfRow[idx];
+    const run = runIndex >= 0 ? toolRuns.runs[runIndex] : null;
+    if (!run || idx === run.start) return false;
+    const capped = !find.open && !fullRunKeys.has(run.key);
+    return !runIsOpen(run) || (capped && idx > run.peekEnd);
+  };
+  foldedAwayRef.current = isFoldedAway;
+  const mountStart = rowWindow.mountStart;
+  let spacerHeight = 0;
+  for (let i = 0; i < mountStart; i++)
+    if (!isFoldedAway(i)) spacerHeight += rowWindow.heightOf(i);
+  const mountedItems = mountStart > 0 ? items.slice(mountStart) : items;
+
   if (items.length === 0) {
     return (
       <div className="flex h-full items-center justify-center font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-tertiary)]">
@@ -2410,387 +2508,396 @@ export const MessageList = memo(function MessageList({
 
   return (
     <SessionCwdContext.Provider value={cwd}>
-      <div className="relative h-full">
-        {/* Clear of the message rail (28px wide, 12px inset) so neither the
+      <ToolOutputContext.Provider value={readToolOutput}>
+        <div className="relative h-full">
+          {/* Clear of the message rail (28px wide, 12px inset) so neither the
             rail nor the widget has to move when find opens. */}
-        <FindWidget
-          find={find}
-          revealTrigger={findReveal}
-          rightPx={48}
-          status={
-            indexing
-              ? `Indexing ${Math.min(99, Math.round(indexProgress * 100))}%`
-              : undefined
-          }
-        />
-        {items.length > 0 && (
-          <MessageRail
-            messages={items}
-            abortedUuids={abortedPrompts}
-            scrollRef={parentRef}
-            onJump={rowWindow.scrollToRow}
+          <FindWidget
+            find={find}
+            revealTrigger={findReveal}
+            rightPx={48}
+            status={
+              indexProgress !== null
+                ? `Indexing ${Math.min(99, Math.round(indexProgress * 100))}%`
+                : undefined
+            }
+            warning={
+              liveIndex && liveIndex.failed > 0
+                ? `${liveIndex.failed} ${liveIndex.failed === 1 ? "message" : "messages"} couldn't be indexed, so results may be incomplete`
+                : undefined
+            }
           />
-        )}
-        <div
-          ref={parentRef}
-          data-tight-selection
-          // overflow-anchor:none — useRowWindow absorbs height changes above the
-          // reader itself; Blink correcting the same shift again doubles it.
-          className="chat-transcript h-full overflow-auto pt-3 pb-6 [overflow-anchor:none]"
-        >
-          {/* Reading column (ChatGPT-style): each row centers itself and caps
+          {items.length > 0 && (
+            <MessageRail
+              messages={items}
+              abortedUuids={abortedPrompts}
+              scrollRef={parentRef}
+              mountStart={mountStart}
+              onJump={rowWindow.scrollToRow}
+            />
+          )}
+          <div
+            ref={parentRef}
+            data-tight-selection
+            // overflow-anchor:none — useRowWindow absorbs height changes above the
+            // reader itself; Blink correcting the same shift again doubles it.
+            className="chat-transcript h-full overflow-auto pt-3 pb-6 [overflow-anchor:none]"
+          >
+            {/* Reading column (ChatGPT-style): each row centers itself and caps
             its width for readability while the scrollbar stays at the pane edge.
             The cap is per-row (not on this wrapper) so a plan card showing a diff
             can opt out and run full-width, like the diff/file tabs do. */}
-          <div ref={contentRef} className="w-full">
-            {items.map((m, idx) => {
-              const runIndex = toolRuns.runOfRow[idx];
-              const run = runIndex >= 0 ? toolRuns.runs[runIndex] : null;
-              // Find searches every run's rows, so it holds them all open for
-              // as long as the widget is up, or a match could not be shown.
-              const runOpen =
-                !run ||
-                find.open ||
-                openRunKeys.has(run.key) ||
-                forcedRunKeys.has(run.key);
-              const runCapped =
-                !!run && !find.open && !fullRunKeys.has(run.key);
-              // A folded row holds no space, so it must not consult the row
-              // window: a reserved height is for a row that will render.
-              if (
-                run &&
-                idx !== run.start &&
-                (!runOpen || (runCapped && idx > run.peekEnd))
-              ) {
-                return <div key={m.uuid || idx} data-msg-row={m.uuid} />;
-              }
-              // Rows far from the viewport render nothing and just hold their
-              // place. Building every row's content up front is what froze the
-              // click that opens a chat, so nothing above this line may do
-              // per-row work.
-              if (!rowWindow.shows(idx)) {
-                return (
-                  <div
-                    key={m.uuid || idx}
-                    data-msg-row={m.uuid}
-                    style={rowWindow.reserve(idx)}
-                  />
+            <div ref={contentRef} className="w-full">
+              {mountStart > 0 && (
+                <div aria-hidden style={{ height: `${spacerHeight}px` }} />
+              )}
+              {mountedItems.map((m, mountedIdx) => {
+                const idx = mountStart + mountedIdx;
+                const runIndex = toolRuns.runOfRow[idx];
+                const run = runIndex >= 0 ? toolRuns.runs[runIndex] : null;
+                const runOpen = runIsOpen(run);
+                const runCapped =
+                  !!run && !find.open && !fullRunKeys.has(run.key);
+                // A folded row holds no space, so it must not consult the row
+                // window: a reserved height is for a row that will render.
+                if (isFoldedAway(idx)) {
+                  return (
+                    <div
+                      key={m.uuid || idx}
+                      data-msg-row={m.uuid}
+                      data-row={idx}
+                    />
+                  );
+                }
+                // Rows far from the viewport render nothing and just hold their
+                // place. Building every row's content up front is what froze the
+                // click that opens a chat, so nothing above this line may do
+                // per-row work.
+                if (!rowWindow.shows(idx)) {
+                  return (
+                    <div
+                      key={m.uuid || idx}
+                      data-msg-row={m.uuid}
+                      data-row={idx}
+                      style={rowWindow.reserve(idx)}
+                    />
+                  );
+                }
+                const partMap = annotationsByMessage.get(m.uuid);
+                const showHeader = showHeaderForRow[idx];
+                // Folded and open share one row chrome. A run usually opens a
+                // turn, which carries the turn's top gap — spelling that padding
+                // differently per state moved the summary line under the cursor
+                // that had just clicked it.
+                if (run && !runOpen) {
+                  return (
+                    <div
+                      key={m.uuid || idx}
+                      data-msg-row={m.uuid}
+                      data-row={idx}
+                      className={cn(
+                        "group flex w-full justify-center px-4 scroll-mt-3",
+                        showHeader ? "pt-4 pb-2" : "pt-1 pb-2",
+                      )}
+                    >
+                      <div className="flex w-full max-w-[820px] justify-start">
+                        <ToolRunHeader
+                          label={
+                            run === liveRun
+                              ? (liveLabel ?? run.label)
+                              : run.label
+                          }
+                          open={false}
+                          live={run === liveRun}
+                          onToggle={() => toggleRun(run.key)}
+                        />
+                      </div>
+                    </div>
+                  );
+                }
+                // A plan card that has a prior version opens on its diff; let that
+                // row break out of the reading-width cap so the diff isn't boxed
+                // into the narrow column. First-version plans (body only) stay
+                // capped like normal messages.
+                const rowFullWidth = m.parts.some(
+                  (_p, i) =>
+                    (planVersionByPart.get(`${m.uuid}:${i}`) ?? -1) >= 1,
                 );
-              }
-              const partMap = annotationsByMessage.get(m.uuid);
-              const showHeader = showHeaderForRow[idx];
-              // Folded and open share one row chrome. A run usually opens a
-              // turn, which carries the turn's top gap — spelling that padding
-              // differently per state moved the summary line under the cursor
-              // that had just clicked it.
-              if (run && !runOpen) {
+                // iMessage-style: user turns are a right-aligned bubble capped in
+                // width; assistant turns run full-width with no bubble. Bash-mode
+                // turns read as terminal output, so they go left/full-width too.
+                const isUser = isRealUserTurn(m);
+                const aborted = isUser && abortedPrompts.has(m.uuid);
                 return (
                   <div
                     key={m.uuid || idx}
                     data-msg-row={m.uuid}
+                    data-row={idx}
                     className={cn(
+                      // scroll-mt keeps a jumped-to message off the very top edge.
                       "group flex w-full justify-center px-4 scroll-mt-3",
                       showHeader ? "pt-4 pb-2" : "pt-1 pb-2",
+                      // The whole band selects, so a drag from the gutter still
+                      // anchors to the prose instead of the unselectable scroller.
+                      !isUser && "select-text",
                     )}
                   >
-                    <div className="flex w-full max-w-[820px] justify-start">
-                      <ToolRunHeader
-                        label={
-                          run === liveRun ? (liveLabel ?? run.label) : run.label
+                    <div
+                      className={cn(
+                        "flex w-full",
+                        rowFullWidth ? "max-w-none" : "max-w-[820px]",
+                        isUser ? "justify-end" : "justify-start",
+                      )}
+                    >
+                      {(() => {
+                        const partNodes = m.parts.map((p, i) => {
+                          const partKey = `${m.uuid}:${i}`;
+                          // Edit/MultiEdit/ExitPlanMode parts the plan card subsumes.
+                          if (hiddenParts.has(partKey)) return null;
+                          // tool_result renders inline within its tool_use; an empty
+                          // wrapper here would add a stray flex gap.
+                          if (p.kind === "tool_result") return null;
+                          const planVersionIndex =
+                            planVersionByPart.get(partKey) ?? -1;
+                          return (
+                            <PartView
+                              key={i}
+                              messageUuid={m.uuid}
+                              partIndex={i}
+                              partAnns={partMap?.get(i) ?? EMPTY_PART_ANNS}
+                              repaintNonce={repaintNonce}
+                              pendingCover={
+                                pending
+                                  ? coverForSpanPart(
+                                      pending.data.start,
+                                      pending.data.end,
+                                      m.uuid,
+                                      i,
+                                      partOrder,
+                                    )
+                                  : null
+                              }
+                              onClickAnnotation={handleClickAnnotation}
+                              part={p}
+                              message={m}
+                              result={
+                                p.kind === "tool_use"
+                                  ? resultByToolUseId.get(p.id)
+                                  : undefined
+                              }
+                              terminalReady={terminalReady}
+                              onSendKeys={onSendKeys}
+                              planVersions={
+                                planVersionIndex >= 0
+                                  ? planVersions
+                                  : EMPTY_PLAN_VERSIONS
+                              }
+                              planVersionIndex={planVersionIndex}
+                              encoded={encoded}
+                              planShowsBody={planVersionIndex >= 0 && find.open}
+                            />
+                          );
+                        });
+                        if (!isUser) {
+                          return (
+                            <div
+                              className={cn(
+                                "flex w-full flex-col",
+                                // Matches the 12px two rows of the run sit apart
+                                // (pb-2 + pt-1), so the summary line joins the
+                                // same rhythm instead of clamping to what it opens.
+                                run && idx === run.start ? "gap-3" : "gap-1",
+                              )}
+                            >
+                              {run && idx === run.start && (
+                                <ToolRunHeader
+                                  label={run.label}
+                                  open
+                                  live={run === liveRun}
+                                  onToggle={() => toggleRun(run.key)}
+                                />
+                              )}
+                              <div className="flex w-full flex-col gap-1.5">
+                                {partNodes}
+                              </div>
+                              {run &&
+                                runCapped &&
+                                idx === run.peekEnd &&
+                                run.peekEnd < run.end && (
+                                  <ToolRunMore
+                                    hidden={run.end - run.peekEnd}
+                                    onShowAll={() => showWholeRun(run.key)}
+                                  />
+                                )}
+                              {turnFilesByRow.has(idx) && (
+                                <TurnFilesStrip
+                                  files={turnFilesByRow.get(idx)!}
+                                  encoded={encoded}
+                                  cwd={cwd}
+                                />
+                              )}
+                              {/* Only on the newest turn's last row, once the
+                                  reply has finished. */}
+                              {idx === replyMeta?.idx && !working && (
+                                <div
+                                  className="flex items-center gap-[7px] pl-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                                  data-find-skip=""
+                                >
+                                  <TimeAgo
+                                    ts={m.timestamp}
+                                    variant="message"
+                                    className="text-[11px] text-[var(--text-tertiary)]"
+                                  />
+                                  <CopyButton getText={() => replyMeta.text} />
+                                </div>
+                              )}
+                            </div>
+                          );
                         }
-                        open={false}
-                        live={run === liveRun}
-                        onToggle={() => toggleRun(run.key)}
-                      />
+                        const imageOnly = isImageOnlyMessage(m);
+                        return (
+                          <div className="flex max-w-[80%] flex-col items-end gap-1">
+                            {/* An abandoned prompt keeps its bubble — you did type
+                          it — but drops the fill for a dashed edge, so it reads
+                          as a draft that never left. */}
+                            <div
+                              className={cn(
+                                "flex gap-1.5",
+                                aborted && "opacity-55",
+                                imageOnly
+                                  ? // Attachments carry their own edges: no bubble
+                                    // to draw a second border inside them, and they
+                                    // wrap sideways instead of stacking.
+                                    "w-fit flex-wrap justify-end"
+                                  : [
+                                      "w-full flex-col rounded-2xl rounded-br-sm border border-[var(--border)] px-3.5 py-2",
+                                      aborted
+                                        ? "border-dashed bg-transparent"
+                                        : "bg-[var(--bg-surface)]",
+                                    ],
+                              )}
+                              style={
+                                imageOnly
+                                  ? { maxWidth: IMAGE_GRID_MAX_W }
+                                  : undefined
+                              }
+                            >
+                              {imageOnly ? (
+                                partNodes
+                              ) : (
+                                <CollapsibleUserMessage
+                                  reveal={idx === findRow}
+                                >
+                                  {partNodes}
+                                </CollapsibleUserMessage>
+                              )}
+                            </div>
+                            {/* Meta row sits outside the bubble, bottom-right, and
+                          waits for a hover — except on an abandoned prompt,
+                          where "Not sent" is the whole point. */}
+                            <div
+                              className={cn(
+                                "flex items-center gap-[7px] pr-0.5 transition-opacity",
+                                !aborted &&
+                                  "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+                              )}
+                              data-find-skip=""
+                            >
+                              {aborted && (
+                                <span
+                                  className="text-[11px] text-[var(--text-tertiary)]"
+                                  title="You interrupted this before it reached Claude, so it was never part of the conversation."
+                                >
+                                  Not sent
+                                </span>
+                              )}
+                              <TimeAgo
+                                ts={m.timestamp}
+                                variant="message"
+                                className="text-[11px] text-[var(--text-tertiary)]"
+                              />
+                              <CopyButton getText={() => messageText(m)} />
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 );
-              }
-              // A plan card that has a prior version opens on its diff; let that
-              // row break out of the reading-width cap so the diff isn't boxed
-              // into the narrow column. First-version plans (body only) stay
-              // capped like normal messages.
-              const rowFullWidth = m.parts.some(
-                (_p, i) => (planVersionByPart.get(`${m.uuid}:${i}`) ?? -1) >= 1,
-              );
-              // iMessage-style: user turns are a right-aligned bubble capped in
-              // width; assistant turns run full-width with no bubble. Bash-mode
-              // turns read as terminal output, so they go left/full-width too.
-              const isUser = isRealUserTurn(m);
-              const aborted = isUser && abortedPrompts.has(m.uuid);
-              return (
-                <div
-                  key={m.uuid || idx}
-                  data-msg-row={m.uuid}
-                  className={cn(
-                    // scroll-mt keeps a jumped-to message off the very top edge.
-                    "group flex w-full justify-center px-4 scroll-mt-3",
-                    showHeader ? "pt-4 pb-2" : "pt-1 pb-2",
-                    // Assistant rows: the whole full-width band is a selection
-                    // surface (not just the text), so a drag started in the empty
-                    // gutter left of the reading column still anchors to the prose
-                    // instead of dead-ending on the `user-select:none` scroller —
-                    // you don't have to start exactly on the text. The inner
-                    // column below keeps the reading width centered.
-                    !isUser && "select-text",
-                  )}
-                >
-                  <div
-                    className={cn(
-                      "flex w-full",
-                      rowFullWidth ? "max-w-none" : "max-w-[820px]",
-                      isUser ? "justify-end" : "justify-start",
-                    )}
-                  >
-                    {(() => {
-                      const partNodes = m.parts.map((p, i) => {
-                        const partKey = `${m.uuid}:${i}`;
-                        // Edit/MultiEdit/ExitPlanMode parts the plan card subsumes.
-                        if (hiddenParts.has(partKey)) return null;
-                        // tool_result renders inline within its tool_use; an empty
-                        // wrapper here would add a stray flex gap.
-                        if (p.kind === "tool_result") return null;
-                        const planVersionIndex =
-                          planVersionByPart.get(partKey) ?? -1;
-                        return (
-                          <PartView
-                            key={i}
-                            messageUuid={m.uuid}
-                            partIndex={i}
-                            partAnns={partMap?.get(i) ?? EMPTY_PART_ANNS}
-                            repaintNonce={repaintNonce}
-                            pendingCover={
-                              pending
-                                ? coverForSpanPart(
-                                    pending.data.start,
-                                    pending.data.end,
-                                    m.uuid,
-                                    i,
-                                    partOrder,
-                                  )
-                                : null
-                            }
-                            onClickAnnotation={handleClickAnnotation}
-                            part={p}
-                            message={m}
-                            result={
-                              p.kind === "tool_use"
-                                ? resultByToolUseId.get(p.id)
-                                : undefined
-                            }
-                            terminalReady={terminalReady}
-                            onSendKeys={onSendKeys}
-                            planVersions={
-                              planVersionIndex >= 0
-                                ? planVersions
-                                : EMPTY_PLAN_VERSIONS
-                            }
-                            planVersionIndex={planVersionIndex}
-                            encoded={encoded}
-                            planShowsBody={planVersionIndex >= 0 && find.open}
-                          />
-                        );
-                      });
-                      if (!isUser) {
-                        return (
-                          <div
-                            className={cn(
-                              "flex w-full flex-col",
-                              // Matches the 12px two rows of the run sit apart
-                              // (pb-2 + pt-1), so the summary line joins the
-                              // same rhythm instead of clamping to what it opens.
-                              run && idx === run.start ? "gap-3" : "gap-1",
-                            )}
-                          >
-                            {run && idx === run.start && (
-                              <ToolRunHeader
-                                label={run.label}
-                                open
-                                live={run === liveRun}
-                                onToggle={() => toggleRun(run.key)}
-                              />
-                            )}
-                            <div className="flex w-full flex-col gap-1.5">
-                              {partNodes}
-                            </div>
-                            {run &&
-                              runCapped &&
-                              idx === run.peekEnd &&
-                              run.peekEnd < run.end && (
-                                <ToolRunMore
-                                  hidden={run.end - run.peekEnd}
-                                  onShowAll={() => showWholeRun(run.key)}
-                                />
-                              )}
-                            {turnFilesByRow.has(idx) && (
-                              <TurnFilesStrip
-                                files={turnFilesByRow.get(idx)!}
-                                encoded={encoded}
-                                cwd={cwd}
-                              />
-                            )}
-                            {/* Meta row (reply time + copy) shows on ONLY the
-                          last row of the newest assistant turn, and only once
-                          the reply has finished (`!working`) — so it marks the
-                          end of the latest response instead of trailing every
-                          turn or flashing mid-stream. */}
-                            {idx === replyMeta?.idx && !working && (
-                              <div
-                                className="flex items-center gap-[7px] pl-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
-                                data-find-skip=""
-                              >
-                                <TimeAgo
-                                  ts={m.timestamp}
-                                  variant="message"
-                                  className="text-[11px] text-[var(--text-tertiary)]"
-                                />
-                                <CopyButton getText={() => replyMeta.text} />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      }
-                      const imageOnly = isImageOnlyMessage(m);
-                      return (
-                        <div className="flex max-w-[80%] flex-col items-end gap-1">
-                          {/* An abandoned prompt keeps its bubble — you did type
-                          it — but drops the fill for a dashed edge, so it reads
-                          as a draft that never left. */}
-                          <div
-                            className={cn(
-                              "flex gap-1.5",
-                              aborted && "opacity-55",
-                              imageOnly
-                                ? // Attachments carry their own edges: no bubble
-                                  // to draw a second border inside them, and they
-                                  // wrap sideways instead of stacking.
-                                  "w-fit flex-wrap justify-end"
-                                : [
-                                    "w-full flex-col rounded-2xl rounded-br-sm border border-[var(--border)] px-3.5 py-2",
-                                    aborted
-                                      ? "border-dashed bg-transparent"
-                                      : "bg-[var(--bg-surface)]",
-                                  ],
-                            )}
-                            style={
-                              imageOnly
-                                ? { maxWidth: IMAGE_GRID_MAX_W }
-                                : undefined
-                            }
-                          >
-                            {imageOnly ? (
-                              partNodes
-                            ) : (
-                              <CollapsibleUserMessage>
-                                {partNodes}
-                              </CollapsibleUserMessage>
-                            )}
-                          </div>
-                          {/* Meta row sits outside the bubble, bottom-right, and
-                          waits for a hover — except on an abandoned prompt,
-                          where "Not sent" is the whole point. */}
-                          <div
-                            className={cn(
-                              "flex items-center gap-[7px] pr-0.5 transition-opacity",
-                              !aborted &&
-                                "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
-                            )}
-                            data-find-skip=""
-                          >
-                            {aborted && (
-                              <span
-                                className="text-[11px] text-[var(--text-tertiary)]"
-                                title="You interrupted this before it reached Claude, so it was never part of the conversation."
-                              >
-                                Not sent
-                              </span>
-                            )}
-                            <TimeAgo
-                              ts={m.timestamp}
-                              variant="message"
-                              className="text-[11px] text-[var(--text-tertiary)]"
-                            />
-                            <CopyButton getText={() => messageText(m)} />
-                          </div>
-                        </div>
-                      );
-                    })()}
+              })}
+              {working && !liveRun && (
+                // Mirror a message row's layout (px-4 band + centered 820 column)
+                // so the pill's left edge lands on the same column edge as the
+                // prose and "Ran …" rows above it, at every viewport width.
+                // A live run already shimmers its own heading; two "still going"
+                // signals stacked read as two things happening.
+                <div className="flex w-full justify-center px-4">
+                  <div className="w-full max-w-[820px]">
+                    <TypingIndicator />
                   </div>
                 </div>
-              );
-            })}
-            {working && !liveRun && (
-              // Mirror a message row's layout (px-4 band + centered 820 column)
-              // so the pill's left edge lands on the same column edge as the
-              // prose and "Ran …" rows above it, at every viewport width.
-              // A live run already shimmers its own heading; two "still going"
-              // signals stacked read as two things happening.
-              <div className="flex w-full justify-center px-4">
-                <div className="w-full max-w-[820px]">
-                  <TypingIndicator />
-                </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
-        </div>
-        {/* Blur-fade where messages scroll up under the composer. Deliberately
+          {/* Blur-fade where messages scroll up under the composer. Deliberately
           faint — a thin strip with a light blur that the mask ramps out to
           nothing, so the last line dissolves instead of sitting under a fog
           band. pointer-events-none so it never blocks scrolling/selection. */}
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-4 backdrop-blur-[1px]"
-          style={{
-            background: "linear-gradient(to top, var(--bg), transparent)",
-            WebkitMaskImage: "linear-gradient(to top, black, transparent)",
-            maskImage: "linear-gradient(to top, black, transparent)",
-          }}
-        />
-        {showScrollDown && (
-          <button
-            onClick={scrollToBottom}
-            title="Scroll to latest"
-            aria-label="Scroll to latest"
-            className="absolute bottom-4 right-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] shadow-lg transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text)]"
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+          <div
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-4 backdrop-blur-[1px]"
+            style={{
+              background: "linear-gradient(to top, var(--bg), transparent)",
+              WebkitMaskImage: "linear-gradient(to top, black, transparent)",
+              maskImage: "linear-gradient(to top, black, transparent)",
+            }}
+          />
+          {showScrollDown && (
+            <button
+              onClick={scrollToBottom}
+              title="Scroll to latest"
+              aria-label="Scroll to latest"
+              className="absolute bottom-4 right-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] shadow-lg transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text)]"
             >
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
-          </button>
-        )}
-      </div>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+          )}
+        </div>
 
-      {pending && (
-        <CommentPopover
-          position={pending.position}
-          selectedText={pending.selectedText}
-          context={chatContext(messages, pending.data.start.messageUuid)}
-          onSubmit={selection.submit}
-          onClose={selection.cancel}
-        />
-      )}
-      {editing && (
-        <CommentPopover
-          position={editing.pos}
-          selectedText={editing.annotation.selectedText}
-          initialComment={editing.annotation.comment}
-          submitLabel="Save"
-          onSubmit={submitEdit}
-          onClose={() => setEditing(null)}
-          onDelete={() => {
-            onRemoveAnnotation(editing.annotation.id);
-            setEditing(null);
-          }}
-        />
-      )}
+        {pending && (
+          <CommentPopover
+            position={pending.position}
+            selectedText={pending.selectedText}
+            context={chatContext(messages, pending.data.start.messageUuid)}
+            onSubmit={selection.submit}
+            onClose={selection.cancel}
+          />
+        )}
+        {editing && (
+          <CommentPopover
+            position={editing.pos}
+            selectedText={editing.annotation.selectedText}
+            initialComment={editing.annotation.comment}
+            submitLabel="Save"
+            onSubmit={submitEdit}
+            onClose={() => setEditing(null)}
+            onDelete={() => {
+              onRemoveAnnotation(editing.annotation.id);
+              setEditing(null);
+            }}
+          />
+        )}
+      </ToolOutputContext.Provider>
     </SessionCwdContext.Provider>
   );
 });

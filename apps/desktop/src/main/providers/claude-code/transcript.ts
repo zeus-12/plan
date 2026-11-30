@@ -1,5 +1,9 @@
+import { createHash } from "crypto";
+import { createReadStream } from "fs";
 import { readFile, open, stat } from "fs/promises";
+import { createInterface } from "readline";
 import { StringDecoder } from "string_decoder";
+import { INLINE_RESULT_TOOLS, isImageResult } from "@/common/tool-result";
 import {
   MIN_SNAPSHOT_BYTES,
   deleteSnapshots,
@@ -63,7 +67,30 @@ function parseAssistantParts(content: unknown): MessagePart[] {
   return parts;
 }
 
-function parseUserParts(content: unknown): MessagePart[] {
+type ToolResultPart = Extract<MessagePart, { kind: "tool_result" }>;
+
+// `hash` is off for the session-list path, whose parts are counted and dropped.
+function outputDigest(output: string): string {
+  return createHash("sha1").update(output).digest("base64");
+}
+
+function toolResultPart(
+  toolUseId: string,
+  output: string,
+  isError: boolean,
+  hash: boolean,
+): ToolResultPart {
+  return {
+    kind: "tool_result",
+    toolUseId,
+    output,
+    isError,
+    digest: hash ? outputDigest(output) : "",
+    ...(isImageResult(output) ? { images: true } : {}),
+  };
+}
+
+function parseUserParts(content: unknown, hash: boolean): MessagePart[] {
   if (typeof content === "string") {
     return content.length > 0 ? [{ kind: "text", text: content }] : [];
   }
@@ -85,13 +112,14 @@ function parseUserParts(content: unknown): MessagePart[] {
       case "tool_result": {
         const toolUseId =
           typeof c.tool_use_id === "string" ? c.tool_use_id : "";
-        const output = asString(c.content);
-        parts.push({
-          kind: "tool_result",
-          toolUseId,
-          output,
-          isError: c.is_error === true,
-        });
+        parts.push(
+          toolResultPart(
+            toolUseId,
+            asString(c.content),
+            c.is_error === true,
+            hash,
+          ),
+        );
         break;
       }
     }
@@ -139,6 +167,7 @@ function applyMetaFields(fields: MetaFields, obj: RawLine): void {
 function parseMessageLine(
   obj: RawLine,
   parentMessageUuid: string | null,
+  hash = true,
 ): ConversationMessage | null {
   if (obj.type !== "user" && obj.type !== "assistant") return null;
   const message = (
@@ -148,7 +177,7 @@ function parseMessageLine(
   const parts =
     obj.type === "assistant"
       ? parseAssistantParts(content)
-      : parseUserParts(content);
+      : parseUserParts(content, hash);
   if (parts.length === 0) return null;
 
   const promptSource =
@@ -199,10 +228,70 @@ interface SessionFold {
    *  Ancestors always precede their children in the file, so this folds
    *  append-only like everything else here. */
   owner: Map<string, string>;
+  tools: Map<string, string>;
+  // Every result per call id: a resumed or replayed call can repeat an id.
+  results: Map<string, ToolResultPart[]>;
 }
 
 function freshSessionFold(): SessionFold {
-  return { fields: freshMetaFields(), messages: [], owner: new Map() };
+  return {
+    fields: freshMetaFields(),
+    messages: [],
+    owner: new Map(),
+    tools: new Map(),
+    results: new Map(),
+  };
+}
+
+function indexParts(fold: SessionFold, message: ConversationMessage): void {
+  for (const p of message.parts) {
+    if (p.kind === "tool_use") fold.tools.set(p.id, p.tool);
+    else if (p.kind === "tool_result") {
+      const list = fold.results.get(p.toolUseId);
+      if (list) list.push(p);
+      else fold.results.set(p.toolUseId, [p]);
+    }
+  }
+}
+
+const wired = new WeakMap<ConversationMessage, ConversationMessage>();
+
+// What the renderer gets: tool output stays in main unless the row shows it
+// inline; the rest is read on demand (readToolOutput).
+function wireMessage(
+  fold: SessionFold,
+  m: ConversationMessage,
+): ConversationMessage {
+  const cached = wired.get(m);
+  if (cached) return cached;
+  let out = m;
+  if (m.parts.some((p) => p.kind === "tool_result" && !inline(fold, p))) {
+    out = {
+      ...m,
+      parts: m.parts.map((p) =>
+        p.kind === "tool_result" && !inline(fold, p)
+          ? { ...p, output: null }
+          : p,
+      ),
+    };
+  }
+  wired.set(m, out);
+  return out;
+}
+
+// A result whose call isn't in the fold travels whole: nothing says it's safe
+// to leave behind.
+function inline(fold: SessionFold, p: ToolResultPart): boolean {
+  const tool = fold.tools.get(p.toolUseId);
+  return tool === undefined || INLINE_RESULT_TOOLS.has(tool);
+}
+
+export function wireMessages(
+  messages: ConversationMessage[],
+): ConversationMessage[] {
+  const fold = freshSessionFold();
+  for (const m of messages) indexParts(fold, m);
+  return messages.map((m) => wireMessage(fold, m));
 }
 
 function applySessionLine(fold: SessionFold, line: string): void {
@@ -222,7 +311,10 @@ function applySessionLine(fold: SessionFold, line: string): void {
     if (message) fold.owner.set(uuid, uuid);
     else if (parentOwner) fold.owner.set(uuid, parentOwner);
   }
-  if (message) fold.messages.push(message);
+  if (message) {
+    fold.messages.push(message);
+    indexParts(fold, message);
+  }
 }
 
 function packageSession(fold: SessionFold, filePath: string): ParsedSession {
@@ -393,7 +485,7 @@ function applyMetaLine(state: MetaState, line: string): void {
   // Parsed and dropped (rather than kept like the transcript fold) so the meta
   // path never retains message bodies for every session in every project — and
   // for the same reason it doesn't resolve the message tree.
-  if (parseMessageLine(obj, null)) state.messageCount += 1;
+  if (parseMessageLine(obj, null, false)) state.messageCount += 1;
 }
 
 // Dedup concurrent reads of the same file so overlapping listSessions calls
@@ -485,9 +577,19 @@ async function restoreTranscript(
       leftover: "",
       tail: Buffer.from(snap.tail),
     },
-    fold: { fields: snap.fields, messages: snap.messages, owner: snap.owner },
+    fold: restoredFold(snap.fields, snap.messages, snap.owner),
     gen: nextGen++,
   };
+}
+
+function restoredFold(
+  fields: MetaFields,
+  messages: ConversationMessage[],
+  owner: Map<string, string>,
+): SessionFold {
+  const fold: SessionFold = { ...freshSessionFold(), fields, messages, owner };
+  for (const m of messages) indexParts(fold, m);
+  return fold;
 }
 
 const SNAPSHOT_DELAY_MS = 2000;
@@ -600,8 +702,64 @@ export async function readSessionDelta(
     mode: append ? "append" : "full",
     total: messages.length,
     meta,
-    // Sliced copy either way: the fold array keeps growing after this handler
-    // resolves, and the IPC layer serializes asynchronously.
-    messages: append ? messages.slice(client.have) : messages.slice(),
+    messages: (append ? messages.slice(client.have) : messages).map((m) =>
+      wireMessage(state.fold, m),
+    ),
   };
+}
+
+/** A tool result's output, or null when the transcript no longer holds that
+ *  exact result (gone, or rewritten since the renderer got its digest). */
+export async function readToolOutput(
+  filePath: string,
+  toolUseId: string,
+  digest: string,
+): Promise<string | null> {
+  // Read-only: an output read must not rebuild an evicted fold or reorder the
+  // folds the open chats rely on.
+  const held = transcriptStates
+    .get(filePath)
+    ?.fold.results.get(toolUseId)
+    ?.find((p) => p.digest === digest);
+  if (held) return held.output;
+  try {
+    return await scanToolOutput(filePath, toolUseId, digest);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+async function scanToolOutput(
+  filePath: string,
+  toolUseId: string,
+  digest: string,
+): Promise<string | null> {
+  const lines = createInterface({
+    input: createReadStream(filePath, { encoding: "utf8" }),
+    crlfDelay: Infinity,
+  });
+  try {
+    for await (const line of lines) {
+      if (!line.includes(toolUseId)) continue;
+      let obj: RawLine;
+      try {
+        obj = JSON.parse(line) as RawLine;
+      } catch {
+        continue;
+      }
+      if (obj.type !== "user") continue;
+      for (const p of parseUserParts(
+        (obj as { message?: { content?: unknown } }).message?.content,
+        false,
+      )) {
+        if (p.kind !== "tool_result" || p.toolUseId !== toolUseId) continue;
+        const output = p.output ?? "";
+        if (outputDigest(output) === digest) return output;
+      }
+    }
+  } finally {
+    lines.close();
+  }
+  return null;
 }

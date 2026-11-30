@@ -13,8 +13,9 @@ import { resolveAnswers, type AskQuestion } from "./ask-question";
 
 interface Props {
   questions: AskQuestion[];
-  /** The tool_result output once answered (transcript truth), else undefined. */
-  resultText?: string;
+  /** The tool_result output once answered (transcript truth), else undefined;
+   *  null when answered but the output isn't held. */
+  resultText?: string | null;
   /** Clickable options need a live terminal AND a single-choice question. */
   canAnswer: boolean;
   /** Pick option `index` (0-based) of the (single) question. */
@@ -39,7 +40,8 @@ export function AskQuestionCard({
   // Once answered, resolve each question's chosen option(s) from the result
   // (transcript truth) so we can highlight the answer in place instead of
   // restating it. We only fall back to the raw result text if NONE parsed.
-  const resolutions = answered ? resolveAnswers(questions, resultText!) : [];
+  const resolutions =
+    typeof resultText === "string" ? resolveAnswers(questions, resultText) : [];
   const parsedAny = resolutions.some((r) => r.parsed);
 
   // Footer hint — never claims more than we know.
@@ -153,7 +155,7 @@ export function AskQuestionCard({
             </div>
           );
         })}
-        {answered && !parsedAny && (
+        {typeof resultText === "string" && !parsedAny && (
           <div className="flex flex-col gap-1 border-t border-[var(--border)] pt-2.5">
             <span className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">
               answer

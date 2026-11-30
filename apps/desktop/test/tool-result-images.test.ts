@@ -1,25 +1,22 @@
 import { describe, expect, it } from "vitest";
-import {
-  hasImageResult,
-  resultImagePreview,
-} from "@/renderer/features/chat/transcript/tool-preview-card";
+import { resultImagePreview } from "@/renderer/features/chat/transcript/tool-preview-card";
+import { isImageResult } from "@/common/tool-result";
 
 const block = (data: string, mediaType = "image/png") => ({
   type: "image",
   source: { type: "base64", data, media_type: mediaType },
 });
 
-describe("hasImageResult", () => {
+describe("isImageResult", () => {
   it("accepts a serialized image-block result", () => {
-    expect(hasImageResult(JSON.stringify([block("iVBORw0")]))).toBe(true);
+    expect(isImageResult(JSON.stringify([block("iVBORw0")]))).toBe(true);
   });
 
-  it("rejects text results and missing output", () => {
-    expect(hasImageResult("     1\tconst a = 1")).toBe(false);
-    expect(hasImageResult(JSON.stringify([{ type: "text", text: "hi" }]))).toBe(
+  it("rejects text results", () => {
+    expect(isImageResult("     1\tconst a = 1")).toBe(false);
+    expect(isImageResult(JSON.stringify([{ type: "text", text: "hi" }]))).toBe(
       false,
     );
-    expect(hasImageResult(undefined)).toBe(false);
   });
 });
 

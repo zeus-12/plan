@@ -129,6 +129,17 @@ export interface IpcInvokeContract {
     args: [encoded: string, sessionId: string, client?: SessionDeltaClient];
     result: SessionDelta | null;
   };
+  /** A tool result's output; null when the transcript confirms that exact
+   *  result (by digest) is gone. Rejects when it couldn't be read. */
+  "session:toolOutput": {
+    args: [
+      encoded: string,
+      sessionId: string,
+      toolUseId: string,
+      digest: string,
+    ];
+    result: string | null;
+  };
   /** Markdown sources of a chat paired with their rendered text, as saved by
    *  the renderer build `version`; null when none are saved for it. */
   "session:findText:load": {
@@ -530,6 +541,7 @@ export const API_INVOKE = {
   ungroupChatFolder: "chatFolders:ungroup",
   moveChatToFolder: "chatFolders:moveChat",
   readSession: "session:read",
+  readToolOutput: "session:toolOutput",
   loadFindText: "session:findText:load",
   saveFindText: "session:findText:save",
   moveSession: "session:move",

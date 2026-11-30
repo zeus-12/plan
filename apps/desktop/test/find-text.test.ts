@@ -46,6 +46,7 @@ const result = (id: string, output: string, isError = false): MessagePart => ({
   toolUseId: id,
   output,
   isError,
+  digest: `d-${id}`,
 });
 
 const MARKDOWN = [

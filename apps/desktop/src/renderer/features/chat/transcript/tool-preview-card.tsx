@@ -24,6 +24,7 @@ import {
 } from "@plan/shared/lib/syntax/highlight";
 import { basename, displayPath } from "@plan/shared/lib/path";
 import { cn } from "@plan/shared/lib/utils";
+import { isImageResult } from "@/common/tool-result";
 import { SessionCwdContext } from "./session-cwd";
 
 /**
@@ -128,14 +129,6 @@ export function toolPreview(tool: string, input: unknown): ToolPreview | null {
   }
 }
 
-const IMAGE_RESULT_PREFIX = '[{"type":"image"';
-
-/** Whether a tool result is image blocks — an O(1) gate before the parse, which
- *  walks a base64 payload that routinely runs to megabytes. */
-export function hasImageResult(output: string | undefined): boolean {
-  return output != null && output.startsWith(IMAGE_RESULT_PREFIX);
-}
-
 export type ImagePreview = Extract<ToolPreview, { kind: "image" }>;
 
 /**
@@ -146,12 +139,12 @@ export type ImagePreview = Extract<ToolPreview, { kind: "image" }>;
  */
 export function resultImagePreview(
   path: string,
-  output: string | undefined,
+  output: string,
 ): ImagePreview | null {
-  if (!hasImageResult(output)) return null;
+  if (!isImageResult(output)) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(output!);
+    parsed = JSON.parse(output);
   } catch {
     return null;
   }
@@ -183,9 +176,9 @@ const READ_LINE_RE = /^\s*(\d+)\t(.*)$/;
 export function readResultPreview(
   path: string,
   input: unknown,
-  output: string | undefined,
+  output: string,
 ): ToolPreview | null {
-  if (!output || hasImageResult(output)) return null;
+  if (!output || isImageResult(output)) return null;
   const rawLines = output.split("\n");
   if (rawLines.at(-1) === "") rawLines.pop();
   const first = rawLines.length ? READ_LINE_RE.exec(rawLines[0]) : null;

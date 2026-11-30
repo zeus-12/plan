@@ -35,6 +35,8 @@ interface Props {
   abortedUuids: Set<string>;
   /** Ref to the transcript's scrollable element (the one holding the rows). */
   scrollRef: React.RefObject<HTMLDivElement | null>;
+  /** First mounted row: the rows to observe change when it does. */
+  mountStart: number;
   /** Jumps to a message and holds it there while the rows around it render. */
   onJump: (uuid: string) => void;
 }
@@ -71,6 +73,7 @@ export function MessageRail({
   messages,
   abortedUuids,
   scrollRef,
+  mountStart,
   onJump,
 }: Props) {
   const [activeUuid, setActiveUuid] = useState<string | null>(null);
@@ -220,7 +223,7 @@ export function MessageRail({
       el.removeEventListener("scroll", onScroll);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [scrollRef, userMessages, uuidSet]);
+  }, [scrollRef, userMessages, uuidSet, mountStart]);
 
   // The rail spans the pane, so its height decides how many ticks fit.
   useEffect(() => {

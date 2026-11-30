@@ -16,9 +16,12 @@ export function FindWidget({
   revealTrigger,
   rightPx = 12,
   status,
+  warning,
 }: {
   find: TextFind;
   revealTrigger: number;
+  /** Set when the surface knows the results leave something out. */
+  warning?: string;
   /** Shown in place of the count while the surface is still building its
    *  index, so a long chat reads as working rather than as empty. */
   status?: string;
@@ -108,6 +111,16 @@ export function FindWidget({
       >
         {status ?? count}
       </span>
+      {warning && !status && (
+        <span
+          role="img"
+          aria-label={warning}
+          title={warning}
+          className="flex h-5 w-4 shrink-0 cursor-default items-center justify-center font-[family-name:var(--font-mono)] text-[11px] text-[var(--text)]"
+        >
+          !
+        </span>
+      )}
 
       <IconBtn
         onClick={find.prev}

@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  MOUNT_BATCH,
+  extendMount,
+  fitMount,
+  openMount,
+  rowInSpacer,
+} from "./row-mount";
 
 /** Rows within this many viewports of the visible box render their content. */
 const RENDER_MARGIN = 1.5;
@@ -21,15 +28,37 @@ export interface RowWindow {
   sync: () => void;
   /** Same, coalesced into the next frame. */
   schedule: () => void;
-  /** Put this message at the top of the viewport and keep it there while the
-   *  rows around it render and settle. */
-  scrollToRow: (uuid: string) => void;
+  /** Put this message's top `at` px below the viewport's top (near the top by
+   *  default) and keep it there while the rows around it render and settle. */
+  scrollToRow: (uuid: string, at?: number) => void;
+  /** First row in the DOM. The rows above it aren't mounted: one spacer, as
+   *  tall as their `heightOf`, holds their place. */
+  mountStart: number;
+  /** The height a row holds while it renders nothing. */
+  heightOf: (i: number) => number;
+  /** The current `mountStart`, for code running outside render. */
+  mounted: () => number;
+  /** Whether this message's row is in the DOM. A row above the mounted ones
+   *  gets mounted, and this returns false until it is. */
+  mountRow: (uuid: string) => boolean;
+  /** The row at the top of the viewport, mounted or not. */
+  rowAtTop: () => number;
+}
+
+export interface RowMount {
+  /** Row the transcript opens at; it and the rows below it start mounted. */
+  initial: number;
+  /** Rows that take no space unless rendered (the folded rows of a run). */
+  empty: (i: number) => boolean;
 }
 
 /** How the window shares the scroll position with the transcript that owns it. */
 export interface ScrollPin {
   /** Whether the reader is following the newest message. The owner decides. */
   following: () => boolean;
+  /** Whether the scroller is where the owner put it for this open; until then
+   *  its offset says nothing about which rows the reader needs. */
+  placed: () => boolean;
   /** Called with every offset the window writes, so the owner can tell its own
    *  moves from the reader's. */
   wrote: (top: number) => void;
@@ -41,11 +70,12 @@ export interface ScrollPin {
  * Opening a chat used to build every row's content synchronously inside the
  * click handler: traced at 318ms of React for 887 rows, so ~640ms at 1,790.
  * `useDeferredValue` does not help, because it defers updates and this is a
- * mount. Style and layout were never the problem — they measured under 90ms.
+ * mount.
  *
  * A row outside the window renders no children and holds its place with the
  * height it was last measured at, so the document keeps its shape and the
- * scroll position stays meaningful.
+ * scroll position stays meaningful. Rows above the reader's reach aren't in
+ * the DOM at all (~150ms of style at 4,500 rows): one spacer stands in.
  *
  * The window is found by binary search over real `offsetTop`. An estimated
  * coordinate system drifts from the real layout and then points the window at
@@ -56,11 +86,26 @@ export function useRowWindow(
   contentRef: React.RefObject<HTMLElement | null>,
   items: readonly object[],
   pin: ScrollPin,
+  mount: RowMount,
 ): RowWindow {
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const pinRef = useRef(pin);
   pinRef.current = pin;
+  const emptyRef = useRef(mount.empty);
+  emptyRef.current = mount.empty;
+  // Mounted rows stay mounted, so the DOM is always a suffix of the transcript
+  // and the spacer above it only ever shrinks.
+  const [mountState, setMountState] = useState(() =>
+    openMount(mount.initial, items.length),
+  );
+  const mountStart = fitMount(mountState, items.length);
+  if (mountStart !== mountState) setMountState(mountStart);
+  const mountRef = useRef(mountStart);
+  mountRef.current = mountStart;
+  const requestMount = useCallback((i: number) => {
+    if (i < mountRef.current) setMountState((prev) => Math.min(prev, i));
+  }, []);
 
   // Keyed on the message object: merge-session substitutes a new object when a
   // message changes and keeps the old one when it doesn't, so identity is an
@@ -79,7 +124,9 @@ export function useRowWindow(
     offset: number;
     at: number;
   } | null>(null);
-  const jump = useRef<{ uuid: string; frames: number } | null>(null);
+  const jump = useRef<{ uuid: string; at: number; frames: number } | null>(
+    null,
+  );
   const rafRef = useRef(0);
   const inPass = useRef(false);
   const [range, setRange] = useState({ start: 0, end: -1 });
@@ -95,6 +142,10 @@ export function useRowWindow(
     reserved.current.set(item, estimate.current);
     return estimate.current;
   }, []);
+  const space = useCallback(
+    (i: number) => (emptyRef.current(i) ? 0 : heightOf(i)),
+    [heightOf],
+  );
 
   const sync = useCallback(() => {
     const el = scrollRef.current;
@@ -104,8 +155,13 @@ export function useRowWindow(
     try {
       const rows = content.querySelectorAll<HTMLElement>("[data-msg-row]");
       const list = itemsRef.current;
-      const n = Math.min(rows.length, list.length);
-      if (n === 0) return;
+      const off = Math.min(mountRef.current, list.length);
+      const n = Math.min(off + rows.length, list.length);
+      if (n <= off) {
+        if (off > 0) requestMount(fitMount(off, off));
+        return;
+      }
+      const rowEl = (i: number) => rows[i - off];
 
       // Width and prose size change every row's height at once, so every
       // measurement taken under the old layout is worthless.
@@ -129,12 +185,12 @@ export function useRowWindow(
         row.getBoundingClientRect().top - paneTop;
       /** First row whose bottom edge is past `y`, in content coordinates. */
       const rowAt = (y: number) => {
-        let lo = 0;
+        let lo = off;
         let hi = n - 1;
         let ans = n - 1;
         while (lo <= hi) {
           const mid = (lo + hi) >> 1;
-          const row = rows[mid];
+          const row = rowEl(mid);
           if (row.offsetTop - base + row.offsetHeight > y) {
             ans = mid;
             hi = mid - 1;
@@ -153,12 +209,18 @@ export function useRowWindow(
           `[data-msg-row="${CSS.escape(goto.uuid)}"]`,
         );
         if (row) {
-          el.scrollTop = row.offsetTop - base - JUMP_MARGIN;
+          el.scrollTop = row.offsetTop - base - goto.at;
           pinRef.current.wrote(el.scrollTop);
         }
         anchor.current = null;
         if (row && --goto.frames <= 0) jump.current = null;
-        else if (!row) jump.current = null;
+        else if (!row) {
+          const idx = list.findIndex(
+            (m) => (m as { uuid?: string }).uuid === goto.uuid,
+          );
+          if (idx >= 0 && idx < off) requestMount(idx);
+          else jump.current = null;
+        }
       }
 
       // Put the reader back where they were. Rows that just gained content are
@@ -167,7 +229,7 @@ export function useRowWindow(
       // whatever changed, and does not depend on catching every row.
       const hold = goto ? null : anchor.current;
       anchor.current = null;
-      if (hold && hold.index < n) {
+      if (hold && hold.index >= off && hold.index < n) {
         // Carry any scrolling done by someone else since the anchor was taken —
         // a wheel, the restore-to-bottom on open, the overview rail. Without
         // this the anchor undoes their move and a chat opens at the top.
@@ -186,7 +248,7 @@ export function useRowWindow(
         // the bottom would otherwise hold a row and strand them above it.
         const raw = pinRef.current.following()
           ? el.scrollHeight - el.clientHeight
-          : el.scrollTop + (rowTop(rows[hold.index]) - hold.offset + moved);
+          : el.scrollTop + (rowTop(rowEl(hold.index)) - hold.offset + moved);
         // Snap to the device pixel grid. The compositor snaps scrollTop anyway,
         // so an unsnapped target can never be reached and the correction
         // re-fires every frame, leaving a permanent half-pixel offset.
@@ -202,14 +264,18 @@ export function useRowWindow(
       let changed = false;
       const prev = rangeRef.current;
       const measureRow = (i: number) => {
-        const h = rows[i].offsetHeight;
+        const h = rowEl(i).offsetHeight;
         if (h <= 0) return;
         const was = measured.current.get(list[i]);
         if (was !== undefined && Math.abs(was - h) <= 0.5) return;
         measured.current.set(list[i], h);
         changed = true;
       };
-      for (let i = prev.start; i <= Math.min(prev.end, n - 1); i++)
+      for (
+        let i = Math.max(prev.start, off);
+        i <= Math.min(prev.end, n - 1);
+        i++
+      )
         measureRow(i);
       if (changed) {
         // Mean, not median. This estimate reserves height for rows nobody has
@@ -217,7 +283,7 @@ export function useRowWindow(
         // that sum unbiased — tool rows are ~33px against ~150px of prose.
         let sum = 0;
         let count = 0;
-        for (let i = 0; i < n; i++) {
+        for (let i = off; i < n; i++) {
           const h = measured.current.get(list[i]);
           if (h !== undefined) {
             sum += h;
@@ -232,6 +298,21 @@ export function useRowWindow(
       const keepLast = rowAt(top + vh + KEEP_MARGIN * vh);
       const start = Math.min(first, Math.max(prev.start, keepFirst));
       const end = Math.max(last, Math.min(prev.end, keepLast));
+      // Nearing the spacer: mount the rows it stands for. It shrinks by exactly
+      // what they reserve, so nothing on screen moves.
+      if (off > 0 && pinRef.current.placed()) {
+        requestMount(
+          extendMount(
+            off,
+            rowEl(off).offsetTop - base,
+            top - KEEP_MARGIN * vh,
+            MOUNT_BATCH * vh,
+            space,
+          ),
+        );
+      }
+      // One more pass after a jump's last frame takes the anchor, so heights
+      // that settle above the target afterwards are compensated.
       if (goto) schedule.current();
       // Remember where the reader is, every pass. Anything that changes a row's
       // height before the next pass — the window moving, shiki resolving, find
@@ -241,7 +322,7 @@ export function useRowWindow(
         const at = rowAt(top);
         anchor.current = {
           index: at,
-          offset: rowTop(rows[at]),
+          offset: rowTop(rowEl(at)),
           at: top,
         };
       }
@@ -251,7 +332,7 @@ export function useRowWindow(
     } finally {
       inPass.current = false;
     }
-  }, [scrollRef, contentRef, heightOf]);
+  }, [scrollRef, contentRef, space, requestMount]);
 
   const schedule = useRef<() => void>(() => {});
   schedule.current = useCallback(() => {
@@ -263,8 +344,8 @@ export function useRowWindow(
   }, [sync]);
   const scheduleStable = useCallback(() => schedule.current(), []);
 
-  const scrollToRow = useCallback((uuid: string) => {
-    jump.current = { uuid, frames: JUMP_SETTLE_FRAMES };
+  const scrollToRow = useCallback((uuid: string, at = JUMP_MARGIN) => {
+    jump.current = { uuid, at, frames: JUMP_SETTLE_FRAMES };
     schedule.current();
   }, []);
 
@@ -288,5 +369,52 @@ export function useRowWindow(
     [heightOf],
   );
 
-  return { shows, reserve, sync, schedule: scheduleStable, scrollToRow };
+  const mounted = useCallback(() => mountRef.current, []);
+  const mountRow = useCallback(
+    (uuid: string) => {
+      const idx = itemsRef.current.findIndex(
+        (m) => (m as { uuid?: string }).uuid === uuid,
+      );
+      if (idx < 0 || idx >= mountRef.current) return true;
+      requestMount(idx);
+      return false;
+    },
+    [requestMount],
+  );
+
+  const rowAtTop = useCallback(() => {
+    const el = scrollRef.current;
+    const content = contentRef.current;
+    const off = mountRef.current;
+    if (!el || !content) return off;
+    const rows = content.querySelectorAll<HTMLElement>("[data-msg-row]");
+    const base = content.offsetTop;
+    const top = el.scrollTop;
+    if (off > 0 && rows.length > 0 && top < rows[0].offsetTop - base)
+      return rowInSpacer(top, off, space);
+    let lo = 0;
+    let hi = rows.length - 1;
+    let ans = Math.max(0, rows.length - 1);
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (rows[mid].offsetTop - base + rows[mid].offsetHeight > top) {
+        ans = mid;
+        hi = mid - 1;
+      } else lo = mid + 1;
+    }
+    return off + ans;
+  }, [scrollRef, contentRef, space]);
+
+  return {
+    rowAtTop,
+    shows,
+    reserve,
+    sync,
+    schedule: scheduleStable,
+    scrollToRow,
+    mountStart,
+    heightOf,
+    mounted,
+    mountRow,
+  };
 }

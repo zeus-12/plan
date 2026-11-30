@@ -92,6 +92,7 @@ import {
 import {
   dropTranscripts,
   readSessionDelta,
+  readToolOutput,
 } from "./providers/claude-code/transcript";
 import {
   loadFindText,
@@ -614,6 +615,9 @@ const invokeHandlers: {
       return null;
     }
   },
+
+  "session:toolOutput": (_e, encoded, sessionId, toolUseId, digest) =>
+    readToolOutput(sessionFilePath(encoded, sessionId), toolUseId, digest),
 
   "session:findText:load": (_e, encoded, sessionId, version) =>
     loadFindText(sessionFilePath(encoded, sessionId), version),

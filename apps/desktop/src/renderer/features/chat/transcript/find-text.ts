@@ -186,11 +186,12 @@ function textSegments(
 
 function askSegments(
   questions: NonNullable<ReturnType<typeof parseAskInput>>,
-  resultText: string | undefined,
+  resultText: string | null | undefined,
   out: FindSegment[],
 ): void {
   const answered = resultText !== undefined;
-  const resolutions = answered ? resolveAnswers(questions, resultText) : [];
+  const resolutions =
+    typeof resultText === "string" ? resolveAnswers(questions, resultText) : [];
   out.push(
     "?",
     questions.length === 1 && questions[0].header
@@ -208,7 +209,7 @@ function askSegments(
     });
     if (res?.custom) out.push("✓", "custom answer", res.custom);
   });
-  if (answered && !resolutions.some((r) => r.parsed)) {
+  if (typeof resultText === "string" && !resolutions.some((r) => r.parsed)) {
     out.push("answer", resultText);
   }
 }

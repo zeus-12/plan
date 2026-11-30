@@ -14,8 +14,12 @@ export type MessagePart =
   | {
       kind: "tool_result";
       toolUseId: string;
-      output: string;
+      // Null when it didn't travel with the transcript: read it on demand by
+      // `digest` (see session:toolOutput).
+      output: string | null;
       isError?: boolean;
+      digest: string;
+      images?: boolean;
     };
 
 export interface ConversationMessage {
