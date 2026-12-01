@@ -50,6 +50,7 @@ import Fuse from "fuse.js";
 import { useConfirm } from "@/renderer/components/confirm-dialog";
 import { TerminalPanel } from "@/renderer/features/terminal/terminal-panel";
 import {
+  getChatAnnotations,
   useProjectAnnotations,
   type ChatAnchor,
   type ChatAnnotation,
@@ -543,13 +544,13 @@ const ChatTabPane = memo(function ChatTabPane({
   terminalView: boolean;
   revealAnnotation: { id: string; nonce: number } | null;
   onAddAnnotation: (
+    sessionId: string,
     anchor: ChatAnchor,
     selectedText: string,
     comment: string,
-    sessionId: string,
   ) => void;
-  onUpdateAnnotation: (id: string, comment: string) => void;
-  onRemoveAnnotation: (id: string) => void;
+  onUpdateAnnotation: (sessionId: string, id: string, comment: string) => void;
+  onRemoveAnnotation: (sessionId: string, id: string) => void;
   onSendKeys: (keys: string[]) => void;
   onStartChat: (sessionId: string) => Promise<boolean>;
 }) {
@@ -577,10 +578,12 @@ const ChatTabPane = memo(function ChatTabPane({
           cwd={transcript.meta.cwd}
           annotations={annotations}
           onAddAnnotation={(anchor, selectedText, comment) =>
-            onAddAnnotation(anchor, selectedText, comment, tab.sessionId)
+            onAddAnnotation(tab.sessionId, anchor, selectedText, comment)
           }
-          onUpdateAnnotation={onUpdateAnnotation}
-          onRemoveAnnotation={onRemoveAnnotation}
+          onUpdateAnnotation={(id, comment) =>
+            onUpdateAnnotation(tab.sessionId, id, comment)
+          }
+          onRemoveAnnotation={(id) => onRemoveAnnotation(tab.sessionId, id)}
           revealAnnotation={revealAnnotation}
           visible={active}
           terminalReady={terminalReady}
@@ -782,11 +785,8 @@ function ProjectWorkspaceImpl({
     confirm,
   });
 
-  // Comments persist per-project across first-sidebar switches (the workspace
-  // is keyed by `encoded` and remounts on switch). Both the diff annotations
-  // (keyed by "subPath::path") and the chat annotations come from this store.
   const {
-    chatAnnotations,
+    chatAnnotationsBySession,
     annotationsByProjectFile,
     totalComments,
     composedMessage,
@@ -797,8 +797,8 @@ function ProjectWorkspaceImpl({
     addChatAnnotation,
     updateChatAnnotation,
     removeChatAnnotation,
-    clearAll,
-  } = useProjectAnnotations(project.encoded);
+    clearScoped,
+  } = useProjectAnnotations(project.encoded, mruChatSessionId);
 
   // A component identity per project, so switching projects remounts the editor
   // against the right file and skill index instead of leaking the old one.
@@ -1875,9 +1875,9 @@ function ProjectWorkspaceImpl({
         text ? `${text}\n\n${composedMessage}` : composedMessage,
         imagePaths,
       );
-      clearAll();
+      clearScoped();
     },
-    [composedMessage, sendChat, clearAll],
+    [composedMessage, sendChat, clearScoped],
   );
 
   // The chip's per-comment jump: reopen the surface the comment was made on,
@@ -1912,28 +1912,34 @@ function ProjectWorkspaceImpl({
   // so `claude` is booting while you keep commenting. The target is the MRU chat
   // tab because comments are mostly made on diff/file/PR tabs, where there is no
   // selected session; with no chat tab open there is nothing to start.
-  const commentCountRef = useRef(totalComments);
+  const commentCountRef = useRef({
+    sessionId: mruChatSessionId,
+    count: totalComments,
+  });
   useEffect(() => {
-    const grew = totalComments > commentCountRef.current;
-    commentCountRef.current = totalComments;
-    if (!grew || !mruChatSessionId) return;
+    const prev = commentCountRef.current;
+    commentCountRef.current = {
+      sessionId: mruChatSessionId,
+      count: totalComments,
+    };
+    // A different chat brings its own comments into scope; that is not a new one.
+    if (prev.sessionId !== mruChatSessionId) return;
+    if (totalComments <= prev.count || !mruChatSessionId) return;
     if (isChatStarted(chatTerminalId(project.encoded, mruChatSessionId)))
       return;
     void startChatFor(mruChatSessionId);
   }, [totalComments, mruChatSessionId, project.encoded, startChatFor]);
 
-  // "Clear" the comment buffer — discards every comment across files, diffs,
-  // PRs, and chat. Gated behind a confirmation since it can't be undone.
   const handleClearComments = useCallback(async () => {
     const ok = await confirm({
       title: "Clear all comments?",
       description:
-        "This permanently removes every comment you've added across files, diffs, PRs, and the chat. This can't be undone.",
+        "This permanently removes every comment you've added across files, diffs, and PRs, and in this chat. Comments in other chats stay. This can't be undone.",
       confirmLabel: "Clear comments",
     });
     if (!ok) return;
-    clearAll();
-  }, [confirm, clearAll]);
+    clearScoped();
+  }, [confirm, clearScoped]);
 
   // ⌘J's connect path: hook the selected chat up to Claude if it isn't already
   // AND reveal the dock — one action, no separate "Connect" step. The dock
@@ -2596,7 +2602,10 @@ function ProjectWorkspaceImpl({
                                 active={tabActive}
                                 encoded={project.encoded}
                                 transcript={transcripts.get(t.sessionId)}
-                                annotations={chatAnnotations}
+                                annotations={getChatAnnotations(
+                                  chatAnnotationsBySession,
+                                  t.sessionId,
+                                )}
                                 working={tabActive ? chatWorking : false}
                                 terminalReady={
                                   tabActive ? chatTerminalReady : false

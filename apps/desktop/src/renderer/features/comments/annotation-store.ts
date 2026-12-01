@@ -1,29 +1,10 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { Annotation } from "@plan/shared/lib/comments/store";
 import { generateMessage } from "@plan/shared/lib/comments/store";
 
 /**
- * In-progress comments across every surface (diffs, chat, file viewer, PRs),
- * keyed by project `encoded`. This module owns the whole domain: adding,
- * editing and removing comments, id minting, and aggregation into the message
- * they ride out on — consumers never touch raw state. The buffer empties when
- * that message is sent, or when the user clears it.
- *
- * Lives at module scope so it survives `ProjectWorkspace` remounts — the
- * workspace is keyed by `encoded` in App, so without this the comments would
- * be lost every time the user switches projects in the first sidebar.
- *
- * Persisted to localStorage so the comments also survive a renderer refresh
- * and a full app quit & relaunch — a comment you've drafted but not yet sent
- * to the chat is real work and must not vanish when the window reloads.
- */
-
-/**
- * Where a comment was made, recorded when it's added so the comment list can
- * reopen it. The surface states this itself — the slice keys can't be parsed
- * back into a tab (diff comments key on the path alone, with no repo or staged
- * flag, and plan-card writes version-pair keys into that same slice).
- * Absent on comments drafted before this was recorded; those simply don't jump.
+ * Where a comment was made, so the comment list can reopen it. Slice keys can't
+ * be parsed back into a tab, so the surface records this when it adds the comment.
  */
 export type CommentTarget =
   | { kind: "file"; path: string }
@@ -36,39 +17,27 @@ export interface StoredAnnotation extends Annotation {
   target?: CommentTarget;
 }
 
-/** One endpoint of a chat selection: which message, which part of that turn, and
- *  the char offset into that part's annotatable text (see message-list's
- *  `annoTextWalker`). */
 export interface ChatSpan {
   messageUuid: string;
   partIndex: number;
   offset: number;
 }
 
-/** A chat comment anchored to a document-order span from `start` to `end`, which
- *  may cross several parts AND several message rows (prose + the tool rows and
- *  turns between them). */
 export interface ChatAnnotation {
   id: string;
   start: ChatSpan;
   end: ChatSpan;
   selectedText: string;
   comment: string;
-  target?: CommentTarget;
 }
 
-/** Surface-specific anchor for a chat comment: a document-order span from `start`
- *  to `end`, which may cross parts and message rows. */
 export interface ChatAnchor {
   start: ChatSpan;
   end: ChatSpan;
 }
 
-/** A comment as the caller describes it — the store mints the id. */
 export type NewAnnotation = Omit<StoredAnnotation, "id">;
 
-/** The raw selection facts for a read-only file-viewer comment; the store owns
- *  the surface's annotation shape (always right-side, context = path+lines). */
 export interface ProjectFileAnnotationInput {
   selectedText: string;
   startOffset: number;
@@ -80,24 +49,21 @@ export interface ProjectFileAnnotationInput {
 
 export interface ProjectAnnotations {
   byFile: Record<string, StoredAnnotation[]>;
-  chat: ChatAnnotation[];
-  /** Read-only file-viewer comments, keyed by the project-relative path.
-   * Separate from `byFile` (diff annotations) so the same path open in both
-   * the Diffs and Files tabs doesn't share/clobber comments. */
+  /** Keyed by chat session id: a chat comment belongs to its chat alone, while
+   *  every other slice is shared by the whole worktree. */
+  chat: Record<string, ChatAnnotation[]>;
   byProjectFile: Record<string, StoredAnnotation[]>;
-  /** PR-viewer comments (diff lines, description, bot comments), keyed by an
-   * opaque surface key like `<subPath>#<number>:<filePath|conversation>`. Kept
-   * separate so PR notes accumulate into the same send-to-chat batch without
-   * colliding with local-diff comments. */
   pr: Record<string, StoredAnnotation[]>;
 }
 
 const EMPTY: ProjectAnnotations = {
   byFile: {},
-  chat: [],
+  chat: {},
   byProjectFile: {},
   pr: {},
 };
+
+const NO_CHAT_ANNOTATIONS: ChatAnnotation[] = [];
 
 const store = new Map<string, ProjectAnnotations>();
 const listeners = new Set<() => void>();
@@ -116,11 +82,6 @@ function subscribe(listener: () => void) {
 function storageKey(encoded: string): string {
   return `plan.annotations.${encoded}`;
 }
-
-// ── Revive parsed JSON back into typed annotations ──────────────────────────
-// localStorage is untrusted (could be hand-edited or written by an older
-// build), so we narrow each field and drop anything malformed rather than
-// trusting the shape blindly. Exported for tests.
 
 export function reviveCommentTarget(raw: unknown): CommentTarget | undefined {
   if (!raw || typeof raw !== "object") return undefined;
@@ -192,11 +153,8 @@ export function reviveAnnotation(raw: unknown): StoredAnnotation | null {
   return annotation;
 }
 
-/**
- * A span endpoint: {messageUuid, partIndex, offset}. `fallbackUuid` supplies the
- * message for the intermediate shape that stored it once at the top level
- * (start/end without their own uuid).
- */
+/** `fallbackUuid` covers an older shape that stored the message once at the top
+ *  level instead of on each endpoint. */
 function reviveChatSpan(raw: unknown, fallbackUuid: string): ChatSpan | null {
   if (!raw || typeof raw !== "object") return null;
   const s = raw as Record<string, unknown>;
@@ -219,11 +177,8 @@ export function reviveChatAnnotation(raw: unknown): ChatAnnotation | null {
   ) {
     return null;
   }
-  // A single (possibly absent) top-level uuid backfills older shapes that didn't
-  // store the message per endpoint.
   const topUuid = typeof a.messageUuid === "string" ? a.messageUuid : "";
 
-  // Current / intermediate shape: a span {start, end}, each a ChatSpan.
   const start = reviveChatSpan(a.start, topUuid);
   const end = reviveChatSpan(a.end, topUuid);
   if (start && end) {
@@ -233,11 +188,8 @@ export function reviveChatAnnotation(raw: unknown): ChatAnnotation | null {
       end,
       selectedText: a.selectedText,
       comment: a.comment,
-      target: reviveCommentTarget(a.target),
     };
   }
-  // Legacy shape: one part + char offsets. Migrate to a one-part span so comments
-  // drafted by an older build survive the upgrade.
   if (
     topUuid &&
     typeof a.partIndex === "number" &&
@@ -263,7 +215,6 @@ export function reviveChatAnnotation(raw: unknown): ChatAnnotation | null {
   return null;
 }
 
-/** Narrow a parsed `Record<string, StoredAnnotation[]>`, dropping malformed entries. */
 function reviveByPath(raw: unknown): Record<string, StoredAnnotation[]> {
   if (!raw || typeof raw !== "object") return {};
   const out: Record<string, StoredAnnotation[]> = {};
@@ -277,27 +228,66 @@ function reviveByPath(raw: unknown): Record<string, StoredAnnotation[]> {
   return out;
 }
 
+function reviveChatList(raw: unknown): ChatAnnotation[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map(reviveChatAnnotation)
+    .filter((a): a is ChatAnnotation => a !== null);
+}
+
+/**
+ * Chat comments keyed by session. Older builds stored one flat list with the
+ * session on each comment's `target`; those regroup under it, and comments that
+ * never recorded a session are dropped since no chat can claim them.
+ */
+export function reviveChatBySession(
+  raw: unknown,
+): Record<string, ChatAnnotation[]> {
+  const out: Record<string, ChatAnnotation[]> = {};
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const target = reviveCommentTarget(
+        item && typeof item === "object"
+          ? (item as Record<string, unknown>).target
+          : undefined,
+      );
+      const annotation = reviveChatAnnotation(item);
+      if (target?.kind !== "chat" || !annotation) continue;
+      (out[target.sessionId] ??= []).push(annotation);
+    }
+    return out;
+  }
+  if (!raw || typeof raw !== "object") return out;
+  for (const [sessionId, list] of Object.entries(
+    raw as Record<string, unknown>,
+  )) {
+    const revived = reviveChatList(list);
+    if (revived.length > 0) out[sessionId] = revived;
+  }
+  return out;
+}
+
+export function parseProjectAnnotations(raw: string): ProjectAnnotations {
+  const parsed = JSON.parse(raw) as {
+    byFile?: unknown;
+    chat?: unknown;
+    byProjectFile?: unknown;
+    pr?: unknown;
+  };
+  return {
+    byFile: reviveByPath(parsed.byFile),
+    chat: reviveChatBySession(parsed.chat),
+    byProjectFile: reviveByPath(parsed.byProjectFile),
+    pr: reviveByPath(parsed.pr),
+  };
+}
+
 function load(encoded: string): ProjectAnnotations {
   if (typeof window === "undefined") return EMPTY;
   try {
     const raw = window.localStorage.getItem(storageKey(encoded));
     if (!raw) return EMPTY;
-    const parsed = JSON.parse(raw) as {
-      byFile?: unknown;
-      chat?: unknown;
-      byProjectFile?: unknown;
-      pr?: unknown;
-    };
-    return {
-      byFile: reviveByPath(parsed.byFile),
-      chat: Array.isArray(parsed.chat)
-        ? parsed.chat
-            .map(reviveChatAnnotation)
-            .filter((a): a is ChatAnnotation => a !== null)
-        : [],
-      byProjectFile: reviveByPath(parsed.byProjectFile),
-      pr: reviveByPath(parsed.pr),
-    };
+    return parseProjectAnnotations(raw);
   } catch {
     return EMPTY;
   }
@@ -306,25 +296,16 @@ function load(encoded: string): ProjectAnnotations {
 function persist(encoded: string, state: ProjectAnnotations) {
   if (typeof window === "undefined") return;
   try {
-    // Drop the key entirely when there's nothing left, so cleared comments
-    // don't linger as empty objects in storage.
-    if (
-      Object.keys(state.byFile).length === 0 &&
-      state.chat.length === 0 &&
-      Object.keys(state.byProjectFile).length === 0 &&
-      Object.keys(state.pr).length === 0
-    ) {
+    if (countAll(state) === 0) {
       window.localStorage.removeItem(storageKey(encoded));
       return;
     }
     window.localStorage.setItem(storageKey(encoded), JSON.stringify(state));
   } catch {
-    // localStorage can throw (private mode / quota) — keep the in-memory value.
+    return;
   }
 }
 
-/** Stable snapshot — returns the same reference until the project is mutated.
- *  Loads from localStorage on first touch for a given project. */
 function get(encoded: string): ProjectAnnotations {
   let state = store.get(encoded);
   if (!state) {
@@ -340,11 +321,55 @@ function set(encoded: string, next: ProjectAnnotations) {
   emit();
 }
 
-// ── Mutations ────────────────────────────────────────────────────────────────
-// The three record-keyed surfaces (diff files, project files, PR notes) share
-// one CRUD implementation; chat is a flat list with the same ops.
-
 type RecordSlice = "byFile" | "byProjectFile" | "pr";
+
+/** Replace one key's list, dropping the key once its list is empty. */
+function withList<T>(
+  record: Record<string, T[]>,
+  key: string,
+  list: T[],
+): Record<string, T[]> {
+  const { [key]: _drop, ...rest } = record;
+  return list.length > 0 ? { ...rest, [key]: list } : rest;
+}
+
+type ListEdit<T> = (list: T[]) => T[];
+
+function editRecord(
+  encoded: string,
+  slice: RecordSlice,
+  key: string,
+  edit: ListEdit<StoredAnnotation>,
+) {
+  const cur = get(encoded);
+  set(encoded, {
+    ...cur,
+    [slice]: withList(cur[slice], key, edit(cur[slice][key] ?? [])),
+  });
+}
+
+function editChat(
+  encoded: string,
+  sessionId: string,
+  edit: ListEdit<ChatAnnotation>,
+) {
+  const cur = get(encoded);
+  set(encoded, {
+    ...cur,
+    chat: withList(cur.chat, sessionId, edit(cur.chat[sessionId] ?? [])),
+  });
+}
+
+function setComment<T extends { id: string; comment: string }>(
+  id: string,
+  comment: string,
+): ListEdit<T> {
+  return (list) => list.map((a) => (a.id === id ? { ...a, comment } : a));
+}
+
+function without<T extends { id: string }>(id: string): ListEdit<T> {
+  return (list) => list.filter((a) => a.id !== id);
+}
 
 function addToRecord(
   encoded: string,
@@ -352,14 +377,10 @@ function addToRecord(
   key: string,
   ann: NewAnnotation,
 ) {
-  const cur = get(encoded);
-  set(encoded, {
-    ...cur,
-    [slice]: {
-      ...cur[slice],
-      [key]: [...(cur[slice][key] ?? []), { ...ann, id: crypto.randomUUID() }],
-    },
-  });
+  editRecord(encoded, slice, key, (list) => [
+    ...list,
+    { ...ann, id: crypto.randomUUID() },
+  ]);
 }
 
 function updateInRecord(
@@ -369,16 +390,7 @@ function updateInRecord(
   id: string,
   comment: string,
 ) {
-  const cur = get(encoded);
-  set(encoded, {
-    ...cur,
-    [slice]: {
-      ...cur[slice],
-      [key]: (cur[slice][key] ?? []).map((a) =>
-        a.id === id ? { ...a, comment } : a,
-      ),
-    },
-  });
+  editRecord(encoded, slice, key, setComment(id, comment));
 }
 
 function removeFromRecord(
@@ -387,32 +399,26 @@ function removeFromRecord(
   key: string,
   id: string,
 ) {
-  const cur = get(encoded);
-  set(encoded, {
-    ...cur,
-    [slice]: {
-      ...cur[slice],
-      [key]: (cur[slice][key] ?? []).filter((a) => a.id !== id),
-    },
-  });
-}
-
-function removeChat(encoded: string, id: string) {
-  const cur = get(encoded);
-  set(encoded, { ...cur, chat: cur.chat.filter((a) => a.id !== id) });
+  editRecord(encoded, slice, key, without(id));
 }
 
 function clearRecordKey(encoded: string, slice: RecordSlice, key: string) {
   const cur = get(encoded);
   if (!(key in cur[slice])) return;
-  const { [key]: _drop, ...rest } = cur[slice];
-  set(encoded, { ...cur, [slice]: rest });
+  set(encoded, { ...cur, [slice]: withList(cur[slice], key, []) });
 }
 
-// ── Aggregation ──────────────────────────────────────────────────────────────
+/** Everything one chat would send: the worktree-wide slices plus that chat's
+ *  own comments. A null session sees only the shared slices. */
+function scopeTo(
+  state: ProjectAnnotations,
+  sessionId: string | null,
+): ProjectAnnotations {
+  const own = sessionId ? state.chat[sessionId] : undefined;
+  return { ...state, chat: sessionId && own ? { [sessionId]: own } : {} };
+}
 
-/** Chat comments flattened into the plain Annotation shape for the outgoing
- *  message. Offsets only order the message; the span's endpoints suffice. */
+/** Offsets only order the outgoing message; the span's endpoints suffice. */
 function chatToAnnotations(chat: ChatAnnotation[]): Annotation[] {
   return chat.map((c) => ({
     id: c.id,
@@ -424,13 +430,11 @@ function chatToAnnotations(chat: ChatAnnotation[]): Annotation[] {
   }));
 }
 
-/** One outgoing message combining every surface's comments, section by section,
- *  so a single compose box can Copy / Send-to-terminal everything at once. */
 function composeMessage(state: ProjectAnnotations): string {
   const pr = Object.values(state.pr).flat();
   const projectFile = Object.values(state.byProjectFile).flat();
   const diff = Object.values(state.byFile).flat();
-  const chat = chatToAnnotations(state.chat);
+  const chat = chatToAnnotations(Object.values(state.chat).flat());
 
   const parts: string[] = [];
   if (pr.length > 0) {
@@ -466,12 +470,9 @@ function composeMessage(state: ProjectAnnotations): string {
   return parts.join("\n\n");
 }
 
-/** One row of the comment chip's list, in the order it appears in the message. */
 export interface CommentListItem {
   id: string;
-  /** Section heading from {@link composeMessage} — "On the files:" &c. */
   group: string;
-  /** `path:L12-18` when the surface recorded one, else null. */
   location: string | null;
   selectedText: string;
   comment: string;
@@ -490,8 +491,8 @@ function locationOf(a: StoredAnnotation): string | null {
   return `${ctx.filePath}:${lines}`;
 }
 
-/** Every pending comment as a flat, numbered list — same order as the composed
- *  message, so what the chip shows reads the way Claude will receive it. */
+/** Same order as {@link composeMessage}, so the chip reads the way Claude
+ *  receives it. */
 function commentList(
   encoded: string,
   state: ProjectAnnotations,
@@ -519,54 +520,72 @@ function commentList(
   fromRecord("pr", state.pr, "PR");
   fromRecord("byProjectFile", state.byProjectFile, "Files");
   fromRecord("byFile", state.byFile, "Code changes");
-  for (const c of state.chat) {
-    out.push({
-      id: c.id,
-      group: "Conversation",
-      location: null,
-      selectedText: c.selectedText,
-      comment: c.comment,
-      target: c.target,
-      remove: () => removeChat(encoded, c.id),
-    });
+  for (const [sessionId, list] of Object.entries(state.chat)) {
+    for (const c of list) {
+      out.push({
+        id: c.id,
+        group: "Conversation",
+        location: null,
+        selectedText: c.selectedText,
+        comment: c.comment,
+        target: { kind: "chat", sessionId },
+        remove: () => editChat(encoded, sessionId, without(c.id)),
+      });
+    }
   }
   return out;
 }
 
-function countComments(state: ProjectAnnotations): number {
+function countAll(state: ProjectAnnotations): number {
   return (
     Object.values(state.byFile).flat().length +
-    state.chat.length +
+    Object.values(state.chat).flat().length +
     Object.values(state.byProjectFile).flat().length +
     Object.values(state.pr).flat().length
   );
 }
 
-// ── Hook ─────────────────────────────────────────────────────────────────────
+/** Pure views over a snapshot, exported for tests. */
+export function scopedView(
+  encoded: string,
+  state: ProjectAnnotations,
+  sessionId: string | null,
+) {
+  const scoped = scopeTo(state, sessionId);
+  return {
+    totalComments: countAll(scoped),
+    composedMessage: composeMessage(scoped),
+    comments: commentList(encoded, scoped),
+  };
+}
+
+export function withoutScope(
+  state: ProjectAnnotations,
+  sessionId: string | null,
+): ProjectAnnotations {
+  return {
+    ...EMPTY,
+    chat: sessionId ? withList(state.chat, sessionId, []) : state.chat,
+  };
+}
 
 export interface ProjectAnnotationsApi {
-  // Snapshots per surface (stable references between mutations).
   annotationsByFile: Record<string, StoredAnnotation[]>;
-  chatAnnotations: ChatAnnotation[];
+  chatAnnotationsBySession: Record<string, ChatAnnotation[]>;
   annotationsByProjectFile: Record<string, StoredAnnotation[]>;
   annotationsByPr: Record<string, StoredAnnotation[]>;
 
-  /** Total comments across every surface — drives the compose box. */
+  /** The figures below cover the shared slices plus the scoped chat's comments. */
   totalComments: number;
-  /** The outgoing send-to-chat message composed from every surface. */
   composedMessage: string;
-  /** Every pending comment, flattened and ordered like the message. */
   comments: CommentListItem[];
 
-  // Diff-viewer comments, keyed by file path (or a plan-card version-pair key).
   addFileAnnotation: (path: string, ann: NewAnnotation) => void;
   updateFileAnnotation: (path: string, id: string, comment: string) => void;
   removeFileAnnotation: (path: string, id: string) => void;
-  /** Drop every comment on one diff file — its content changed, so the stored
-   *  offsets no longer match the text on screen. */
+  /** The file's content changed, so stored offsets no longer match the screen. */
   clearFileAnnotations: (path: string) => void;
 
-  // Read-only file-viewer comments, keyed by project-relative path.
   addProjectFileAnnotation: (
     path: string,
     input: ProjectFileAnnotationInput,
@@ -578,36 +597,46 @@ export interface ProjectAnnotationsApi {
   ) => void;
   removeProjectFileAnnotation: (path: string, id: string) => void;
 
-  // PR-viewer comments, keyed by the caller's opaque surface key.
   addPrAnnotation: (key: string, ann: NewAnnotation) => void;
   updatePrAnnotation: (key: string, id: string, comment: string) => void;
   removePrAnnotation: (key: string, id: string) => void;
 
-  // Chat comments.
   addChatAnnotation: (
+    sessionId: string,
     anchor: ChatAnchor,
     selectedText: string,
     comment: string,
-    /** The chat this comment was made in, so the list can reopen that tab. */
-    sessionId?: string,
   ) => void;
-  updateChatAnnotation: (id: string, comment: string) => void;
-  removeChatAnnotation: (id: string) => void;
+  updateChatAnnotation: (
+    sessionId: string,
+    id: string,
+    comment: string,
+  ) => void;
+  removeChatAnnotation: (sessionId: string, id: string) => void;
 
-  /** Discard every pending comment (sent with a message, or cleared by hand). */
-  clearAll: () => void;
+  /** Discard the comments in scope; other chats keep theirs. */
+  clearScoped: () => void;
 }
 
-export function useProjectAnnotations(encoded: string): ProjectAnnotationsApi {
+export function getChatAnnotations(
+  bySession: Record<string, ChatAnnotation[]>,
+  sessionId: string,
+): ChatAnnotation[] {
+  return bySession[sessionId] ?? NO_CHAT_ANNOTATIONS;
+}
+
+/** `chatSessionId` is the chat these comments would be sent to; its comments
+ *  join the shared ones in the totals, message, list and clear. */
+export function useProjectAnnotations(
+  encoded: string,
+  chatSessionId: string | null = null,
+): ProjectAnnotationsApi {
   const snapshot = useSyncExternalStore(
     subscribe,
     () => get(encoded),
     () => get(encoded),
   );
 
-  // Mutations close over `encoded` only, so the whole ops object is stable for
-  // a mounted workspace — memoized children keyed on individual ops don't
-  // re-render when unrelated state changes.
   const ops = useMemo(
     () => ({
       addFileAnnotation: (path: string, ann: NewAnnotation) =>
@@ -652,58 +681,48 @@ export function useProjectAnnotations(encoded: string): ProjectAnnotationsApi {
         removeFromRecord(encoded, "pr", key, id),
 
       addChatAnnotation: (
+        sessionId: string,
         anchor: ChatAnchor,
         selectedText: string,
         comment: string,
-        sessionId?: string,
-      ) => {
-        const cur = get(encoded);
-        set(encoded, {
-          ...cur,
-          chat: [
-            ...cur.chat,
-            {
-              id: crypto.randomUUID(),
-              start: anchor.start,
-              end: anchor.end,
-              selectedText,
-              comment,
-              target: sessionId ? { kind: "chat", sessionId } : undefined,
-            },
-          ],
-        });
-      },
-      updateChatAnnotation: (id: string, comment: string) => {
-        const cur = get(encoded);
-        set(encoded, {
-          ...cur,
-          chat: cur.chat.map((a) => (a.id === id ? { ...a, comment } : a)),
-        });
-      },
-      removeChatAnnotation: (id: string) => removeChat(encoded, id),
-
-      clearAll: () => set(encoded, EMPTY),
+      ) =>
+        editChat(encoded, sessionId, (list) => [
+          ...list,
+          {
+            id: crypto.randomUUID(),
+            start: anchor.start,
+            end: anchor.end,
+            selectedText,
+            comment,
+          },
+        ]),
+      updateChatAnnotation: (sessionId: string, id: string, comment: string) =>
+        editChat(encoded, sessionId, setComment(id, comment)),
+      removeChatAnnotation: (sessionId: string, id: string) =>
+        editChat(encoded, sessionId, without(id)),
     }),
     [encoded],
   );
 
+  const clearScoped = useCallback(
+    () => set(encoded, withoutScope(get(encoded), chatSessionId)),
+    [encoded, chatSessionId],
+  );
+
   const { totalComments, composedMessage, comments } = useMemo(
-    () => ({
-      totalComments: countComments(snapshot),
-      composedMessage: composeMessage(snapshot),
-      comments: commentList(encoded, snapshot),
-    }),
-    [encoded, snapshot],
+    () => scopedView(encoded, snapshot, chatSessionId),
+    [encoded, snapshot, chatSessionId],
   );
 
   return {
     annotationsByFile: snapshot.byFile,
-    chatAnnotations: snapshot.chat,
+    chatAnnotationsBySession: snapshot.chat,
     annotationsByProjectFile: snapshot.byProjectFile,
     annotationsByPr: snapshot.pr,
     totalComments,
     composedMessage,
     comments,
+    clearScoped,
     ...ops,
   };
 }
