@@ -25,6 +25,10 @@ export interface LaunchOptions {
   /** Run against an isolated HOME, so the app sees fixture data and nothing
    *  belonging to the person running this. */
   home?: string;
+  /** Electron's userData (localStorage, IndexedDB). macOS derives it from the
+   *  real home, not HOME, so without this a run shares — and, while another
+   *  Plan holds its lock, silently loses — the user's own storage. */
+  userDataDir?: string;
 }
 
 function run(cmd: string, args: string[], cwd: string): Promise<void> {
@@ -57,6 +61,7 @@ export async function launch(opts: LaunchOptions) {
     `--remote-debugging-port=${opts.port}`,
     "--disable-backgrounding-occluded-windows",
     "--disable-renderer-backgrounding",
+    ...(opts.userDataDir ? [`--user-data-dir=${opts.userDataDir}`] : []),
   ];
   const logPath = join(STATE_DIR, `plan-${opts.port}.log`);
   // `preview` MUST be the built renderer. The main process prefers
