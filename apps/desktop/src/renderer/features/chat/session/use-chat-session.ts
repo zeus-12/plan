@@ -15,7 +15,6 @@ import {
   useChatEngineFor,
   useChatStarted,
 } from "./chat-driver-store";
-import { isNewSession } from "@/renderer/features/sessions/new-session-ids";
 import { osNotify, pushToast } from "@/renderer/lib/toast-store";
 
 /**
@@ -101,9 +100,6 @@ export function useChatSession(opts: {
       const res = await startChat(tid, {
         encoded,
         sessionId: sid,
-        // A brand-new chat has no transcript yet, so it's started rather than
-        // resumed; see new-session-ids.
-        isNew: isNewSession(sid),
         autoMode: globalAutoMode,
         focusView,
       });

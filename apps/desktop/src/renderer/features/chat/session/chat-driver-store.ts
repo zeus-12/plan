@@ -61,7 +61,6 @@ export function startChat(
   opts: {
     encoded: string;
     sessionId: string;
-    isNew: boolean;
     autoMode: boolean;
     focusView: boolean;
   },

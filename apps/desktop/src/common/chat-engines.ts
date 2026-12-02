@@ -117,11 +117,6 @@ export interface StartChatOptions {
   /** Claude-encoded cwd — the engine resolves the working directory from it. */
   encoded: string;
   sessionId: string;
-  /**
-   * True for a session this app minted an id for that has no transcript yet
-   * (start it), false for one already on disk (resume it).
-   */
-  isNew: boolean;
   /** Run Claude with permissions on auto (the global Settings toggle). */
   autoMode: boolean;
   /** Tell Claude the reader sees only its final message per turn (Claude

@@ -773,9 +773,6 @@ function Shell() {
     return out;
   }, [moveSession, selected, worktrees.worktrees]);
 
-  // Relocate the chat: kill the old pty, move the transcript on disk, re-home
-  // its tab, and follow it. `forgetNewSession` ensures it resumes (not
-  // re-creates) in the new cwd. Verified: new turns anchor to the new worktree.
   const performMove = useCallback(
     async (toEncoded: string, toWorktreeId: string | null) => {
       const pending = moveSession;

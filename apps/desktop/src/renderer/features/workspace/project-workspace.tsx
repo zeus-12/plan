@@ -1739,12 +1739,6 @@ function ProjectWorkspaceImpl({
           `${chatPrefix}${b}`,
         );
         if (!ok) return; // no live pty actually moved — leave B as a new session
-        // The parent (A) was branched, so its transcript exists on disk AND its
-        // pty just moved to B — it now has no live pty of its own. If A was a
-        // brand-new chat it's still flagged "new" (→ `--session-id A`); clear
-        // that so reopening it RESUMES instead of trying to re-create an id
-        // that's already on disk ("Session ID already in use"). B is claude's
-        // own id, never app-marked-new, so it already resumes correctly.
         forgetNewSession(pending.fromSid);
         // The composer's memory follows the conversation, not the id it used to
         // have — what was typed seconds before the fork stays undoable.
