@@ -22,7 +22,8 @@ const entityDecoder = {
 export default defineConfig({
   main: {
     resolve: { alias: srcAlias },
-    plugins: [externalizeDepsPlugin()],
+    // ESM-only, so the CommonJS main bundle can't require() it at runtime.
+    plugins: [externalizeDepsPlugin({ exclude: ["@vscode/diff"] })],
   },
   preload: {
     resolve: { alias: srcAlias },

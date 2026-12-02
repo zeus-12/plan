@@ -101,6 +101,7 @@ import {
 } from "./providers/claude-code/transcript-cache";
 import { markSessionMovedAway } from "./providers/claude-code/reaper";
 import { getFileContents, getFileView } from "@/main/fs/file-contents";
+import { getSemanticDiff } from "@/main/git/semantic-diff";
 import {
   listPrs,
   getPrMeta,
@@ -630,6 +631,8 @@ const invokeHandlers: {
     getFileContents(encoded, oldPath, newPath, subPath),
   "project:fileView": (_e, encoded, path, mode, subPath = "") =>
     getFileView(encoded, path, mode, subPath),
+  "project:semanticDiff": (_e, encoded, path, mode, subPath, priority) =>
+    getSemanticDiff(encoded, path, mode, subPath, priority),
   "project:fileImageDiff": (_e, encoded, path, mode, subPath = "") =>
     getFileImageDiff(encoded, path, mode, subPath),
 

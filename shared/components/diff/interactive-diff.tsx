@@ -17,6 +17,7 @@ import type { DiffSettings } from "../../lib/settings/settings";
 import {
   type DiffLine,
   type FilteredItem,
+  type Separator,
   type SplitRow,
   type WordSegment,
   buildDiffLines,
@@ -190,6 +191,8 @@ interface Props {
   /** An existing annotation to scroll to and open the editor on, without a
    *  click (the comment chip's jump). `nonce` re-triggers the same target. */
   revealAnnotation?: { id: string; nonce: number } | null;
+  /** A file line to scroll to and flash; `nonce` re-triggers the same target. */
+  revealLine?: { side: "left" | "right"; line: number; nonce: number } | null;
   /** Names the source in the comment popover's pill. The diff supplies the
    *  line range and side itself; the caller only knows which file (and, in the
    *  PR viewer, which pull request) this diff belongs to. */
@@ -228,8 +231,22 @@ function FoldChevron({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-function visualType(line: DiffLine): DiffLine["type"] {
-  return line.whitespaceOnly ? "context" : line.type;
+type VisualType = DiffLine["type"] | "moved";
+
+function visualType(line: DiffLine): VisualType {
+  if (line.whitespaceOnly) return "context";
+  return line.move ? "moved" : line.type;
+}
+
+function moveLabel(line: DiffLine): string {
+  const m = line.move!;
+  const range =
+    m.otherStart === m.otherEnd
+      ? `L${m.otherStart}`
+      : `L${m.otherStart}–${m.otherEnd}`;
+  const dir =
+    line.type === "remove" ? `⇣ moved to ${range}` : `⇡ moved from ${range}`;
+  return m.blockEdited ? `${dir} · edited` : dir;
 }
 
 /**
@@ -260,19 +277,22 @@ function computeRowFolds(
   return { startByRow, hidden };
 }
 
-function barColor(type: DiffLine["type"]) {
+function barColor(type: VisualType) {
+  if (type === "moved") return "var(--diff-move-bar)";
   if (type === "add") return "var(--diff-add-bar)";
   if (type === "remove") return "var(--diff-remove-bar)";
   return "transparent";
 }
 
-function lineBg(type: DiffLine["type"]) {
+function lineBg(type: VisualType) {
+  if (type === "moved") return "var(--diff-move-bg)";
   if (type === "add") return "var(--diff-add-bg)";
   if (type === "remove") return "var(--diff-remove-bg)";
   return undefined;
 }
 
-function gutterBg(type: DiffLine["type"]) {
+function gutterBg(type: VisualType) {
+  if (type === "moved") return "var(--diff-move-gutter)";
   if (type === "add") return "var(--diff-add-gutter)";
   if (type === "remove") return "var(--diff-remove-gutter)";
   return undefined;
@@ -318,6 +338,7 @@ export function InteractiveDiff({
   separators,
   blame,
   revealAnnotation,
+  revealLine,
   commentSource,
 }: Props) {
   const mergeEnabled = !!onMergeChange;
@@ -435,9 +456,12 @@ export function InteractiveDiff({
   }, [dLines]);
 
   const filtered: FilteredItem[] = useMemo(() => {
-    if (!settings.hideUnchanged) return dLines;
-    return filterUnchangedLines(dLines);
-  }, [dLines, settings.hideUnchanged]);
+    if (!settings.hideUnchanged && !settings.hideMoved) return dLines;
+    return filterUnchangedLines(dLines, undefined, {
+      hideUnchanged: settings.hideUnchanged,
+      hideMoved: settings.hideMoved,
+    });
+  }, [dLines, settings.hideUnchanged, settings.hideMoved]);
 
   const expandedFiltered: FilteredItem[] = useMemo(() => {
     if (expandedSeparators.size === 0) return filtered;
@@ -1470,6 +1494,79 @@ export function InteractiveDiff({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revealAnnNonce]);
 
+  function jumpToDiffLine(idx: number): boolean {
+    const wi = windowIndexOfLine.get(idx);
+    if (wi === undefined) return false;
+    if (effectiveViewMode === "split") splitWindow.reveal(wi);
+    else unifiedWindow.reveal(wi);
+    let frames = 0;
+    requestAnimationFrame(function find() {
+      const rows = contentRef.current?.querySelectorAll<HTMLElement>(
+        `tr[data-dline="${idx}"]`,
+      );
+      if (rows && rows.length > 0) {
+        rows[0].scrollIntoView({ block: "center" });
+        for (const row of rows) {
+          row.classList.remove("diff-flash");
+          void row.offsetWidth;
+          row.classList.add("diff-flash");
+          row.addEventListener(
+            "animationend",
+            () => row.classList.remove("diff-flash"),
+            { once: true },
+          );
+        }
+        return;
+      }
+      if (frames++ < 30) requestAnimationFrame(find);
+    });
+    return true;
+  }
+
+  const revealMoveRef = useRef<(line: DiffLine) => void>(() => {});
+  revealMoveRef.current = (line: DiffLine) => {
+    const m = line.move;
+    if (!m) return;
+    const target =
+      line.type === "remove"
+        ? dLines.find((l) => l.type === "add" && l.newNum === m.otherStart)
+        : dLines.find((l) => l.type === "remove" && l.oldNum === m.otherStart);
+    if (target) jumpToDiffLine(target.idx);
+  };
+
+  const pendingRevealLine = useRef<{ idx: number; expanded: boolean } | null>(
+    null,
+  );
+  const revealLineNonce = revealLine?.nonce;
+  useEffect(() => {
+    if (!revealLine) return;
+    const { side, line } = revealLine;
+    const target = dLines.find((l) =>
+      side === "left"
+        ? l.type !== "add" && l.oldNum === line
+        : l.type !== "remove" && l.newNum === line,
+    );
+    pendingRevealLine.current = target
+      ? { idx: target.idx, expanded: false }
+      : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealLineNonce, dLines]);
+  useEffect(() => {
+    const pending = pendingRevealLine.current;
+    if (!pending) return;
+    if (jumpToDiffLine(pending.idx)) {
+      pendingRevealLine.current = null;
+      return;
+    }
+    if (!pending.expanded) {
+      pending.expanded = true;
+      expandAllSeparators(
+        filtered.reduce((n, it) => n + (it.type === "separator" ? 1 : 0), 0),
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealLineNonce, windowIndexOfLine]);
+
   /* ── Highlights ─────────────────────────────────────────── */
 
   // `side` is the column being rendered in split view. A context (unchanged)
@@ -1527,7 +1624,7 @@ export function InteractiveDiff({
   /* ── Shared cell styles ─────────────────────────────────── */
 
   const numCellStyle = (
-    type: DiffLine["type"],
+    type: VisualType,
     hide?: boolean,
   ): React.CSSProperties => ({
     height: LINE_HEIGHT_PX,
@@ -1544,7 +1641,7 @@ export function InteractiveDiff({
     whiteSpace: "nowrap",
   });
 
-  const contentCellStyle = (type: DiffLine["type"]): React.CSSProperties => ({
+  const contentCellStyle = (type: VisualType): React.CSSProperties => ({
     position: "relative", // anchors the fold chevron in the left padding
     minHeight: LINE_HEIGHT_PX,
     lineHeight: `${LINE_HEIGHT_PX}px`,
@@ -1559,7 +1656,7 @@ export function InteractiveDiff({
     paddingRight: 16,
   });
 
-  const barCellStyle = (type: DiffLine["type"]): React.CSSProperties => ({
+  const barCellStyle = (type: VisualType): React.CSSProperties => ({
     width: BAR_WIDTH_PX,
     minWidth: BAR_WIDTH_PX,
     maxWidth: BAR_WIDTH_PX,
@@ -1592,6 +1689,20 @@ export function InteractiveDiff({
   }
 
   /** "⋯" affordance appended to a collapsed region's start line. */
+  function renderMoveChip(line: DiffLine) {
+    return (
+      <span
+        contentEditable={false}
+        className="diff-move-chip"
+        data-move-label={moveLabel(line)}
+        onClick={(e) => {
+          e.stopPropagation();
+          revealMoveRef.current(line);
+        }}
+      />
+    );
+  }
+
   function renderFoldEllipsis(key: number) {
     if (!collapsedFolds.has(key)) return null;
     return (
@@ -1644,11 +1755,13 @@ export function InteractiveDiff({
 
   /* ── Separator row ─────────────────────────────────────── */
 
-  function renderSeparatorTd(
-    colSpan: number,
-    hiddenCount: number,
-    sepIdx: number,
-  ) {
+  function separatorLabel({ hiddenCount, movedCount = 0 }: Separator) {
+    if (movedCount === 0) return `${hiddenCount} unchanged lines`;
+    if (movedCount === hiddenCount) return `${hiddenCount} moved lines`;
+    return `${hiddenCount} hidden lines · ${movedCount} moved`;
+  }
+
+  function renderSeparatorTd(colSpan: number, sep: Separator, sepIdx: number) {
     return (
       <td
         colSpan={colSpan}
@@ -1658,7 +1771,7 @@ export function InteractiveDiff({
         style={{ height: SEPARATOR_HEIGHT_PX }}
       >
         <span className="sticky left-0 block w-[100cqi] text-center pointer-events-none">
-          ▸ {hiddenCount} unchanged lines
+          ▸ {separatorLabel(sep)}
         </span>
       </td>
     );
@@ -1702,11 +1815,7 @@ export function InteractiveDiff({
               if (item.type === "separator") {
                 return (
                   <tr key={`us${i}`} data-urow={i}>
-                    {renderSeparatorTd(
-                      colCount,
-                      item.hiddenCount,
-                      sepIndices[i],
-                    )}
+                    {renderSeparatorTd(colCount, item, sepIndices[i])}
                   </tr>
                 );
               }
@@ -1765,6 +1874,7 @@ export function InteractiveDiff({
                         onClickAnn={handleClickAnn}
                         onHoverAnn={handleHoverAnn}
                       />
+                      {item.move?.first && renderMoveChip(item)}
                       {fold && renderFoldEllipsis(fold.key)}
                     </td>
                   </tr>
@@ -1867,6 +1977,7 @@ export function InteractiveDiff({
             onClickAnn={handleClickAnn}
             onHoverAnn={handleHoverAnn}
           />
+          {line.move?.first && renderMoveChip(line)}
           {foldKey != null && renderFoldEllipsis(foldKey)}
         </td>
       </tr>
@@ -2018,7 +2129,7 @@ export function InteractiveDiff({
               if (row.type === "separator") {
                 return (
                   <tr key={`s${side}${i}`} data-srow={i}>
-                    {renderSeparatorTd(3, row.hiddenCount, splitSepIndices[i])}
+                    {renderSeparatorTd(3, row, splitSepIndices[i])}
                   </tr>
                 );
               }

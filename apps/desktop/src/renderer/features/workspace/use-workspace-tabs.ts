@@ -14,7 +14,7 @@ import {
 } from "./mru-store";
 
 /** Which LIST the middle sidebar shows (VS Code activity-bar model). */
-export type WorkTab = "diffs" | "chat" | "files" | "search" | "pr";
+export type WorkTab = "diffs" | "semantic" | "chat" | "files" | "search" | "pr";
 
 /** One Ctrl+Tab switcher row: an open tab, or a chat session without one. */
 export type SwitcherEntry =

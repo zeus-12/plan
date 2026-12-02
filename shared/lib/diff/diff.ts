@@ -1,4 +1,5 @@
 import { createTwoFilesPatch, diffLines, diffWordsWithSpace } from "diff";
+import { annotateMoves, type DiffMove } from "./diff-moves";
 
 export interface WordSegment {
   text: string;
@@ -14,11 +15,14 @@ export interface DiffLine {
   flatOffset: number;
   wordSegments?: WordSegment[];
   whitespaceOnly?: boolean;
+  move?: DiffMove;
 }
 
 export interface Separator {
   type: "separator";
   hiddenCount: number;
+  /** How many of the hidden lines are moved code that didn't change. */
+  movedCount?: number;
 }
 
 export type FilteredItem = DiffLine | Separator;
@@ -91,6 +95,7 @@ export function buildDiffLines(
   }
 
   computeWordDiffs(result);
+  annotateMoves(result, oldText || "", newText || "");
   if (ignoreWhitespace) markWhitespaceOnlyChanges(result);
   return result;
 }
@@ -173,23 +178,26 @@ function markWhitespaceOnlyChanges(lines: DiffLine[]): void {
 export function filterUnchangedLines(
   dLines: DiffLine[],
   ctx: number = CONTEXT_LINES_AROUND_CHANGES,
+  { hideUnchanged = true, hideMoved = false } = {},
 ): FilteredItem[] {
   if (dLines.length === 0) return [];
+  const isHiddenMove = (l: DiffLine) =>
+    hideMoved && !!l.move && !l.move.changed;
   const isRealChange = (l: DiffLine) =>
-    l.type !== "context" && !l.whitespaceOnly;
-  const hasChanges = dLines.some(isRealChange);
-  if (!hasChanges) {
-    return [{ type: "separator", hiddenCount: dLines.length }];
-  }
+    l.type !== "context" && !l.whitespaceOnly && !isHiddenMove(l);
 
-  const visible = new Array(dLines.length).fill(false);
-
-  for (let i = 0; i < dLines.length; i++) {
-    if (isRealChange(dLines[i])) {
-      const lo = Math.max(0, i - ctx);
-      const hi = Math.min(dLines.length - 1, i + ctx);
-      for (let j = lo; j <= hi; j++) visible[j] = true;
+  const visible = new Array(dLines.length).fill(!hideUnchanged);
+  if (hideUnchanged) {
+    for (let i = 0; i < dLines.length; i++) {
+      if (isRealChange(dLines[i])) {
+        const lo = Math.max(0, i - ctx);
+        const hi = Math.min(dLines.length - 1, i + ctx);
+        for (let j = lo; j <= hi; j++) visible[j] = true;
+      }
     }
+  }
+  for (let i = 0; i < dLines.length; i++) {
+    if (isHiddenMove(dLines[i])) visible[i] = false;
   }
 
   const result: FilteredItem[] = [];
@@ -201,11 +209,17 @@ export function filterUnchangedLines(
       i++;
     } else {
       let count = 0;
+      let moved = 0;
       while (i < dLines.length && !visible[i]) {
+        if (isHiddenMove(dLines[i])) moved++;
         count++;
         i++;
       }
-      result.push({ type: "separator", hiddenCount: count });
+      result.push(
+        moved > 0
+          ? { type: "separator", hiddenCount: count, movedCount: moved }
+          : { type: "separator", hiddenCount: count },
+      );
     }
   }
 
@@ -370,6 +384,41 @@ export function diffAnchorMatches(
     at++;
   }
   return true;
+}
+
+/** Flat-diff offset of column `col` on file line `line` of `side`, or null when
+ *  the diff has no such line. */
+export function diffOffsetAt(
+  dLines: DiffLine[],
+  side: "left" | "right",
+  line: number,
+  col: number,
+): number | null {
+  const dl = dLines.find(
+    (l) => onSide(l, side) && (side === "left" ? l.oldNum : l.newNum) === line,
+  );
+  return dl
+    ? dl.flatOffset + Math.max(0, Math.min(col, dl.content.length))
+    : null;
+}
+
+/** A comment's covered characters per file line of its side: line → [start, end). */
+export function diffAnchorSpans(
+  dLines: DiffLine[],
+  anchor: DiffAnchorRange,
+): Map<number, [number, number]> {
+  const out = new Map<number, [number, number]>();
+  if (anchor.endOffset <= anchor.startOffset || dLines.length === 0) return out;
+  const [first, last] = coveredLines(dLines, anchor);
+  for (let i = first; i <= last; i++) {
+    const l = dLines[i];
+    const num = anchor.side === "left" ? l.oldNum : l.newNum;
+    if (!onSide(l, anchor.side) || num === undefined) continue;
+    const s = Math.max(0, anchor.startOffset - l.flatOffset);
+    const e = Math.min(l.content.length, anchor.endOffset - l.flatOffset);
+    if (e > s) out.set(num, [s, e]);
+  }
+  return out;
 }
 
 function flatLength(dLines: DiffLine[]): number {

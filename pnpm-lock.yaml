@@ -16,6 +16,9 @@ importers:
       '@plan/shared':
         specifier: workspace:*
         version: link:../../shared
+      '@plannotator/sem-jiff':
+        specifier: 0.2.0
+        version: 0.2.0
       '@radix-ui/react-alert-dialog':
         specifier: ^1.1.15
         version: 1.1.15(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
@@ -43,6 +46,9 @@ importers:
       '@tanstack/react-virtual':
         specifier: ^3.13.26
         version: 3.13.26(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@vscode/diff':
+        specifier: 0.0.2-171
+        version: 0.0.2-171
       '@xterm/addon-fit':
         specifier: ^0.11.0
         version: 0.11.0
@@ -197,6 +203,9 @@ importers:
       '@types/diff':
         specifier: ^7.0.2
         version: 7.0.2
+      '@vscode/diff':
+        specifier: 0.0.2-171
+        version: 0.0.2-171
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -294,6 +303,9 @@ importers:
       '@tanstack/react-virtual':
         specifier: ^3.13.26
         version: 3.13.26(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@vscode/diff':
+        specifier: 0.0.2-171
+        version: 0.0.2-171
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -1236,6 +1248,11 @@ packages:
   '@nolyfill/is-core-module@1.0.39':
     resolution: {integrity: sha512-nn5ozdjYQpUCZlWGuxcJY/KpxkWQs4DcbMCmKojjyrYDEAGy4Ce19NN4v5MduafTwJlbKc99UA8YhSVqq9yPZA==}
     engines: {node: '>=12.4.0'}
+
+  '@plannotator/sem-jiff@0.2.0':
+    resolution: {integrity: sha512-nyYab7XU25LqQMTqJL29eYDvoa9092ivWsJRoSLAQJz9dniKuovXYPA5qbgAHjvaoHn2a/6NGu5Q24uEetdn/g==}
+    engines: {node: '>=24'}
+    hasBin: true
 
   '@preact/signals-core@1.14.3':
     resolution: {integrity: sha512-m0K3vnbSLC5rHs2ZVfeAMvBtT1zIyq4mxx5OlNncSgMj5Iz6W5Rn3kPrDxAC+iIKmiVe0lSl6U37t5ZkEWoVAw==}
@@ -2885,6 +2902,9 @@ packages:
   '@vitest/utils@4.1.0':
     resolution: {integrity: sha512-XfPXT6a8TZY3dcGY8EdwsBulFCIw+BeeX0RZn2x/BtiY/75YGh8FeWGG8QISN/WhaqSrE2OrlDgtF8q5uhOTmw==}
 
+  '@vscode/diff@0.0.2-171':
+    resolution: {integrity: sha512-L+V3m6TNJnOhCcosGIF3pwFCFR5skEPn150CQ+lQmoTMTk625/668lq/8lvG4rL9L8eILFHc4nRHY8XDbNOSyg==}
+
   '@xmldom/xmldom@0.8.12':
     resolution: {integrity: sha512-9k/gHF6n/pAi/9tqr3m3aqkuiNosYTurLLUtc7xQ9sxB/wm7WPygCv8GYa6mS0fLJEHhqMC1ATYhz++U/lRHqg==}
     engines: {node: '>=10.0.0'}
@@ -3319,6 +3339,10 @@ packages:
 
   diff@8.0.3:
     resolution: {integrity: sha512-qejHi7bcSD4hQAZE0tNAawRK1ZtafHDmMTMkrrIGgSLl7hTnQHmKCeB45xAcbfTqK2zowkM3j3bHt/4b/ARbYQ==}
+    engines: {node: '>=0.3.1'}
+
+  diff@8.0.4:
+    resolution: {integrity: sha512-DPi0FmjiSU5EvQV0++GFDOJ9ASQUVFh5kD+OzOnYdi7n3Wpm9hWWGfB/O2blfHcMVTL5WkQXSnRiK9makhrcnw==}
     engines: {node: '>=0.3.1'}
 
   dir-compare@4.2.0:
@@ -5350,6 +5374,9 @@ packages:
       '@types/emscripten':
         optional: true
 
+  web-tree-sitter@0.27.2:
+    resolution: {integrity: sha512-ZRo86GKI4aOSBAqOrPmCtriExI3xIzu1sNw/V6v3b4QGxrEmO19FGwbMNdyhw3MJLAZIw0xAV0oSpqX361eAyQ==}
+
   which-boxed-primitive@1.1.1:
     resolution: {integrity: sha512-TbX3mj8n0odCBFVlY8AxkqcHASw3L60jIuF8jFP78az3C2YhmGvqbHBpAjTRH2/xqYunrJ9g1jSyjCjpoWzIAA==}
     engines: {node: '>= 0.4'}
@@ -6273,6 +6300,12 @@ snapshots:
       fastq: 1.20.1
 
   '@nolyfill/is-core-module@1.0.39': {}
+
+  '@plannotator/sem-jiff@0.2.0':
+    dependencies:
+      '@vscode/diff': 0.0.2-171
+      diff: 8.0.4
+      web-tree-sitter: 0.27.2
 
   '@preact/signals-core@1.14.3': {}
 
@@ -7927,6 +7960,8 @@ snapshots:
       convert-source-map: 2.0.0
       tinyrainbow: 3.1.0
 
+  '@vscode/diff@0.0.2-171': {}
+
   '@xmldom/xmldom@0.8.12': {}
 
   '@xterm/addon-fit@0.11.0': {}
@@ -8403,6 +8438,8 @@ snapshots:
       dequal: 2.0.3
 
   diff@8.0.3: {}
+
+  diff@8.0.4: {}
 
   dir-compare@4.2.0:
     dependencies:
@@ -11096,6 +11133,8 @@ snapshots:
       - msw
 
   web-tree-sitter@0.25.10: {}
+
+  web-tree-sitter@0.27.2: {}
 
   which-boxed-primitive@1.1.1:
     dependencies:

@@ -51,6 +51,7 @@ interface Props {
   active: boolean;
   /** An existing comment to scroll to and open the editor on (comment chip). */
   revealAnnotation?: { id: string; nonce: number } | null;
+  revealLine?: { side: "left" | "right"; line: number; nonce: number } | null;
   onStage: () => void;
   onUnstage: () => void;
   onDiscard: () => void;
@@ -85,6 +86,7 @@ function FileDiffViewerImpl({
   mode,
   active,
   revealAnnotation,
+  revealLine,
   onStage,
   onUnstage,
   onDiscard,
@@ -619,6 +621,7 @@ function FileDiffViewerImpl({
               onUpdateAnnotation={updateAnnotation}
               onRemoveAnnotation={removeAnnotation}
               revealAnnotation={revealAnnotation}
+              revealLine={revealLine}
               hunkActions={
                 parsedHunks.hunks.length > 0
                   ? {

@@ -31,7 +31,14 @@ export type Tab =
     }
   | { id: string; kind: "chat"; sessionId: string }
   | { id: string; kind: "pr"; subPath: string; number: number }
-  | { id: string; kind: "scratch" };
+  | { id: string; kind: "scratch" }
+  | {
+      id: string;
+      kind: "semantic";
+      subPath: string;
+      path: string;
+      staged: boolean;
+    };
 
 /**
  * The scratchpad is a per-worktree singleton — one durable notepad per encoded.
@@ -54,6 +61,13 @@ export function diffTabId(
 }
 export function chatTabId(sessionId: string): string {
   return `chat:${sessionId}`;
+}
+export function semanticTabId(
+  subPath: string,
+  path: string,
+  staged: boolean,
+): string {
+  return `semantic:${subPath}::${path}::${staged ? "s" : "u"}`;
 }
 export function prTabId(subPath: string, number: number): string {
   return `pr:${subPath}#${number}`;
@@ -89,6 +103,19 @@ export function makeChatTab(sessionId: string): Tab {
 }
 export function makePrTab(subPath: string, number: number): Tab {
   return { id: prTabId(subPath, number), kind: "pr", subPath, number };
+}
+export function makeSemanticTab(
+  subPath: string,
+  path: string,
+  staged: boolean,
+): Tab {
+  return {
+    id: semanticTabId(subPath, path, staged),
+    kind: "semantic",
+    subPath,
+    path,
+    staged,
+  };
 }
 export function makeScratchTab(): Tab {
   return { id: SCRATCH_TAB_ID, kind: "scratch" };
@@ -154,6 +181,14 @@ function reviveTab(raw: unknown): Tab | null {
   }
   if (t.kind === "scratch") {
     return makeScratchTab();
+  }
+  if (
+    t.kind === "semantic" &&
+    typeof t.subPath === "string" &&
+    typeof t.path === "string" &&
+    typeof t.staged === "boolean"
+  ) {
+    return makeSemanticTab(t.subPath, t.path, t.staged);
   }
   return null;
 }

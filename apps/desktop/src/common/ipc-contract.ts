@@ -40,6 +40,7 @@ import type {
   FileContents,
   FileImageDiff,
   FileView,
+  SemanticReport,
   GitDiffResult,
   GitOpResult,
   GitStatusResult,
@@ -176,6 +177,16 @@ export interface IpcInvokeContract {
       subPath?: string,
     ];
     result: FileContents;
+  };
+  "project:semanticDiff": {
+    args: [
+      encoded: string,
+      path: string,
+      mode: "staged" | "unstaged",
+      subPath: string,
+      priority: boolean,
+    ];
+    result: SemanticReport;
   };
   "project:fileView": {
     args: [
@@ -549,6 +560,7 @@ export const API_INVOKE = {
   getDiff: "project:diff",
   getFileContents: "project:fileContents",
   getFileView: "project:fileView",
+  getSemanticDiff: "project:semanticDiff",
   getFileImageDiff: "project:fileImageDiff",
 
   listPrs: "github:listPrs",

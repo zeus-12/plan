@@ -13,6 +13,7 @@ export interface DiffSettings {
   fontSize: FontSize;
   lineWrap: boolean;
   ignoreWhitespace: boolean;
+  hideMoved: boolean;
 }
 
 const DEFAULTS: DiffSettings = {
@@ -21,6 +22,7 @@ const DEFAULTS: DiffSettings = {
   fontSize: 13,
   lineWrap: false,
   ignoreWhitespace: false,
+  hideMoved: false,
 };
 
 export function useDiffSettings(): [

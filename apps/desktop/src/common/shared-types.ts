@@ -768,3 +768,46 @@ export type SwipeGestureEvent =
   | { phase: "update"; dx: number; dy: number }
   | { phase: "end" }
   | { phase: "cancel" };
+
+export type {
+  SemanticDiffOperation,
+  SemanticDiffFold,
+} from "@plannotator/sem-jiff";
+export type { LineMove } from "../../../../shared/lib/diff/diff-moves";
+
+export interface SemanticReport {
+  path: string;
+  language: string | null;
+  oldText: string;
+  newText: string;
+  oldLines: number;
+  newLines: number;
+  ms: number;
+  lineMoves: import("../../../../shared/lib/diff/diff-moves").LineMove[];
+  operations: import("@plannotator/sem-jiff").SemanticDiffOperation[];
+  folds: import("@plannotator/sem-jiff").SemanticDiffFold[];
+  diagnostics: {
+    pass: string;
+    ms: number;
+    status: string;
+    reason?: string;
+  }[];
+  patch: string;
+  summary: {
+    counts: Record<string, number | undefined>;
+    lines: { read: number; skim: number };
+    read: number[];
+    skim: number[];
+  } | null;
+}
+
+export interface SemanticWorkerRequest {
+  id: number;
+  path: string;
+  oldText: string;
+  newText: string;
+}
+
+export type SemanticWorkerResponse =
+  | { id: number; ok: true; report: SemanticReport }
+  | { id: number; ok: false; error: string };

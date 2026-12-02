@@ -8,6 +8,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * after mount, and merges stored values over the defaults so newly-added
  * settings pick up their default instead of vanishing.
  */
+const subscribers = new Map<string, Set<(next: object) => void>>();
+
 export function usePersistedSettings<T extends object>(
   storageKey: string,
   defaults: T,
@@ -26,17 +28,29 @@ export function usePersistedSettings<T extends object>(
     }
   }, [storageKey]);
 
+  useEffect(() => {
+    const set = subscribers.get(storageKey) ?? new Set();
+    subscribers.set(storageKey, set);
+    const listener = (next: object) => setSettings(next as T);
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+    };
+  }, [storageKey]);
+
+  const latest = useRef(settings);
+  latest.current = settings;
   const update = useCallback(
     (patch: Partial<T>) => {
-      setSettings((prev) => {
-        const next = { ...prev, ...patch };
-        try {
-          localStorage.setItem(storageKey, JSON.stringify(next));
-        } catch {
-          /* ignore */
-        }
-        return next;
-      });
+      const next = { ...latest.current, ...patch };
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      latest.current = next;
+      setSettings(next);
+      subscribers.get(storageKey)?.forEach((notify) => notify(next));
     },
     [storageKey],
   );

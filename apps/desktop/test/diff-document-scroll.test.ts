@@ -21,6 +21,7 @@ describe("InteractiveDiff without an element scroller", () => {
           fontSize: 13,
           lineWrap: false,
           ignoreWhitespace: false,
+          hideMoved: false,
         },
         separators: {
           expanded: new Set<number>(),

@@ -87,6 +87,8 @@ function tabIcon(tab: Tab): ReactNode {
       return <PrIcon />;
     case "scratch":
       return <NotebookPen size={13} className="shrink-0" />;
+    case "semantic":
+      return <DiffIcon />;
   }
 }
 

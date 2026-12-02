@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useSemanticDiffsEnabled } from "@/renderer/features/semantic/semantic-store";
 import { cn } from "@plan/shared/lib/utils";
 import { RangeSlider } from "@plan/shared/components/ui/range-slider";
 import { Switch } from "@plan/shared/components/ui/switch";
@@ -59,6 +60,7 @@ export function SettingsModal({ open, onClose, onShowShortcuts }: Props) {
   const [debugMode, setDebugMode] = useDebugMode();
   const [showChats, setShowChats] = useShowChats();
   const [terminalView, setTerminalView] = useChatTerminalView();
+  const [semanticDiffs, setSemanticDiffs] = useSemanticDiffsEnabled();
   const [focusView, setFocusView] = useChatFocusView();
 
   useEffect(() => {
@@ -116,6 +118,22 @@ export function SettingsModal({ open, onClose, onShowShortcuts }: Props) {
                 aria-label="Show chats"
                 checked={showChats}
                 onCheckedChange={setShowChats}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-col">
+                <span className="text-[12px] text-[var(--text)]">
+                  Semantic diffs (experimental)
+                </span>
+                <span className="text-[11px] text-[var(--text-tertiary)]">
+                  Adds a Semantic tab after Diffs that lists moved, renamed,
+                  reformatted and extracted code in each changed file.
+                </span>
+              </div>
+              <Switch
+                aria-label="Semantic diffs"
+                checked={semanticDiffs}
+                onCheckedChange={setSemanticDiffs}
               />
             </div>
             {showChats && (

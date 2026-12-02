@@ -35,6 +35,7 @@ import { SearchPanel } from "@/renderer/features/search/search-panel";
 import { NotesPanel } from "@/renderer/features/notes/notes-panel";
 import { useOpenNoteCount } from "@/renderer/features/notes/notes-store";
 import { PrSidebar } from "@/renderer/features/pr/pr-sidebar";
+import { SemanticPanel } from "@/renderer/features/semantic/semantic-panel";
 import type { CommandKind } from "@/common/terminal-ids";
 import type { CommandSection } from "@/renderer/features/terminal/commands-settings-modal";
 import { usePersistentNumber } from "@/renderer/lib/use-persistent-number";
@@ -49,6 +50,13 @@ const ALL_WORK_TABS: readonly WorkTab[] = ["chat", ...REVIEW_TABS];
 
 interface Props {
   tab: WorkTab;
+  semanticEnabled: boolean;
+  onOpenSemantic: (
+    subPath: string,
+    path: string,
+    staged: boolean,
+    target?: string,
+  ) => void;
   onTabChange: (t: WorkTab) => void;
   showChats: boolean;
 
@@ -209,10 +217,12 @@ function WorkTabStrip({
   tab,
   diffsRefreshing,
   showChats,
+  semanticEnabled,
 }: {
   tab: WorkTab;
   diffsRefreshing: boolean;
   showChats: boolean;
+  semanticEnabled: boolean;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: false, end: false });
@@ -272,6 +282,9 @@ function WorkTabStrip({
               "Diffs"
             )}
           </TabsTrigger>
+          {semanticEnabled && (
+            <TabsTrigger value="semantic">Semantic</TabsTrigger>
+          )}
           <TabsTrigger value="files">Files</TabsTrigger>
           <TabsTrigger value="search">Search</TabsTrigger>
           <TabsTrigger value="pr">PR</TabsTrigger>
@@ -291,6 +304,8 @@ function WorkTabStrip({
 export const MiddleSidebar = memo(function MiddleSidebar({
   tab,
   onTabChange,
+  semanticEnabled,
+  onOpenSemantic,
   showChats,
   repos,
   repoGroups,
@@ -509,6 +524,7 @@ export const MiddleSidebar = memo(function MiddleSidebar({
               tab={tab}
               diffsRefreshing={diffsRefreshing}
               showChats={showChats}
+              semanticEnabled={semanticEnabled}
             />
             {/* Detached from the tab group: opens the scratchpad as a center-pane
                 tab rather than switching this sidebar's view. */}
@@ -572,6 +588,21 @@ export const MiddleSidebar = memo(function MiddleSidebar({
               </div>
             )}
           </TabsContent>
+
+          {semanticEnabled && (
+            <TabsContent
+              value="semantic"
+              forceMount
+              className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+            >
+              <SemanticPanel
+                active={tab === "semantic"}
+                encoded={encoded}
+                groups={repoGroups}
+                onOpenSemantic={onOpenSemantic}
+              />
+            </TabsContent>
+          )}
 
           {showChats && (
             <TabsContent

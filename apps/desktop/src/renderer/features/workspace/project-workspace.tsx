@@ -91,9 +91,14 @@ import {
   makeFileTab,
   makePrTab,
   makeScratchTab,
+  makeSemanticTab,
   chatTabId,
+  diffTabId,
   type Tab,
 } from "./tabs-store";
+import { SemanticView } from "@/renderer/features/semantic/semantic-view";
+import { useSemanticDiffsEnabled } from "@/renderer/features/semantic/semantic-store";
+import type { Side } from "@/renderer/features/semantic/semantic-format";
 import { cachedPrTitle } from "@/renderer/features/pr/pr-store";
 import {
   forgetSession,
@@ -410,6 +415,7 @@ const DiffTabPane = memo(function DiffTabPane({
   encoded,
   diff,
   revealAnnotation,
+  revealLine,
   onStageFile,
   onUnstageFile,
   onDiscardFile,
@@ -421,6 +427,7 @@ const DiffTabPane = memo(function DiffTabPane({
   encoded: string;
   diff: FileDiff | null;
   revealAnnotation: { id: string; nonce: number } | null;
+  revealLine: { side: Side; line: number; nonce: number } | null;
   onStageFile: (path: string, subPath: string) => void;
   onUnstageFile: (path: string, subPath: string) => void;
   onDiscardFile: (path: string, subPath: string) => void;
@@ -454,6 +461,7 @@ const DiffTabPane = memo(function DiffTabPane({
           mode={tab.staged ? "staged" : "unstaged"}
           active={active}
           revealAnnotation={revealAnnotation}
+          revealLine={revealLine}
           onStage={onStage}
           onUnstage={onUnstage}
           onDiscard={onDiscard}
@@ -1219,6 +1227,13 @@ function ProjectWorkspaceImpl({
   // A pending "jump to this comment", keyed by the tab that owns the surface it
   // was made on. Separate from `fileReveal`: that one highlights a text range,
   // this one reopens an existing comment's editor.
+  const [semanticEnabled] = useSemanticDiffsEnabled();
+  const [diffLineReveal, setDiffLineReveal] = useState<{
+    tabId: string;
+    side: Side;
+    line: number;
+    nonce: number;
+  } | null>(null);
   const [commentReveal, setCommentReveal] = useState<{
     tabId: string;
     id: string;
@@ -1525,6 +1540,49 @@ function ProjectWorkspaceImpl({
     [openTab],
   );
 
+  const [semanticReveal, setSemanticReveal] = useState<{
+    tabId: string;
+    target: string;
+    nonce: number;
+  } | null>(null);
+  const handleOpenSemantic = useCallback(
+    (subPath: string, path: string, staged: boolean, target?: string) => {
+      const tab = makeSemanticTab(subPath, path, staged);
+      openTab(tab);
+      if (target) {
+        setSemanticReveal((prev) => ({
+          tabId: tab.id,
+          target,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      }
+    },
+    [openTab],
+  );
+
+  const handleRevealInDiff = useCallback(
+    (
+      subPath: string,
+      path: string,
+      staged: boolean,
+      side: Side,
+      line: number,
+    ) => {
+      openTab(makeDiffTab(subPath, path, staged));
+      setDiffLineReveal((prev) => ({
+        tabId: diffTabId(subPath, path, staged),
+        side,
+        line,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+    },
+    [openTab],
+  );
+
+  useEffect(() => {
+    if (!semanticEnabled && tab === "semantic") setTab("diffs");
+  }, [semanticEnabled, tab, setTab]);
+
   const handleOpenPr = useCallback(
     (subPath: string, number: number) => {
       openTab(makePrTab(subPath, number));
@@ -1550,6 +1608,8 @@ function ProjectWorkspaceImpl({
         );
       }
       if (t.kind === "scratch") return "Scratchpad";
+      if (t.kind === "semantic")
+        return `Semantic · ${t.path.split("/").pop() || t.path}`;
       if (t.kind === "pr") {
         const title = cachedPrTitle(project.encoded, t.subPath, t.number);
         return title ? `#${t.number} ${title}` : `PR #${t.number}`;
@@ -2186,6 +2246,7 @@ function ProjectWorkspaceImpl({
         !activeTab ||
         activeTab.kind === "chat" ||
         activeTab.kind === "scratch" ||
+        activeTab.kind === "semantic" ||
         activeTab.kind === "pr"
       )
         return;
@@ -2407,13 +2468,15 @@ function ProjectWorkspaceImpl({
                       ? "Chat"
                       : t.kind === "scratch"
                         ? "Scratchpad"
-                        : t.kind === "diff"
-                          ? t.staged
-                            ? "Diff · staged"
-                            : "Diff"
-                          : t.kind === "pr"
-                            ? `PR #${t.number}`
-                            : t.path,
+                        : t.kind === "semantic"
+                          ? "Semantic diff"
+                          : t.kind === "diff"
+                            ? t.staged
+                              ? "Diff · staged"
+                              : "Diff"
+                            : t.kind === "pr"
+                              ? `PR #${t.number}`
+                              : t.path,
                 };
               })}
             />
@@ -2487,6 +2550,11 @@ function ProjectWorkspaceImpl({
                           revealAnnotation={
                             commentReveal?.tabId === t.id ? commentReveal : null
                           }
+                          revealLine={
+                            diffLineReveal?.tabId === t.id
+                              ? diffLineReveal
+                              : null
+                          }
                           onStageFile={handleStageFile}
                           onUnstageFile={handleUnstageFile}
                           onDiscardFile={handleDiscardFile}
@@ -2537,6 +2605,32 @@ function ProjectWorkspaceImpl({
                           <ScratchEditor
                             encoded={project.encoded}
                             active={active && t.id === activeId}
+                          />
+                        </div>
+                      ) : null,
+                    )}
+
+                    {tabs.map((t) =>
+                      t.kind === "semantic" && paneMounted(t.id) ? (
+                        <div
+                          key={t.id}
+                          className={cn(
+                            "absolute inset-0 min-h-0",
+                            t.id !== activeId && "hidden",
+                          )}
+                        >
+                          <SemanticView
+                            encoded={project.encoded}
+                            subPath={t.subPath}
+                            path={t.path}
+                            staged={t.staged}
+                            active={active && t.id === activeId}
+                            reveal={
+                              semanticReveal?.tabId === t.id
+                                ? semanticReveal
+                                : null
+                            }
+                            onRevealInDiff={handleRevealInDiff}
                           />
                         </div>
                       ) : null,
@@ -2741,6 +2835,8 @@ function ProjectWorkspaceImpl({
             <MiddleSidebar
               tab={tab}
               onTabChange={setTab}
+              semanticEnabled={semanticEnabled}
+              onOpenSemantic={handleOpenSemantic}
               showChats={showChats}
               repos={repos}
               repoGroups={repoGroups}

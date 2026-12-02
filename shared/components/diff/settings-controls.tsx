@@ -182,6 +182,22 @@ export function DiffSettingsControls({
     );
   }
 
+  function renderHideMovedButton() {
+    if (!onSettingsChange) return null;
+    return (
+      <button
+        onClick={() => onSettingsChange({ hideMoved: !settings.hideMoved })}
+        className={`rounded-md border px-2.5 py-1 font-[family-name:var(--font-mono)] text-[11px] transition-colors ${
+          settings.hideMoved
+            ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--bg)]"
+            : "border-[var(--border)] text-[var(--text-tertiary)]"
+        }`}
+      >
+        Hide moved code
+      </button>
+    );
+  }
+
   if (variant === "bar") {
     return (
       <div className="mb-2 flex items-center justify-end gap-2">
@@ -190,6 +206,7 @@ export function DiffSettingsControls({
         {renderHideUnchangedToggle()}
         {renderLineWrapButton()}
         {renderIgnoreWhitespaceButton()}
+        {renderHideMovedButton()}
       </div>
     );
   }
@@ -200,6 +217,7 @@ export function DiffSettingsControls({
     { label: "Lines", control: renderHideUnchangedToggle() },
     { label: "Wrap", control: renderLineWrapButton() },
     { label: "Whitespace", control: renderIgnoreWhitespaceButton() },
+    { label: "Moved", control: renderHideMovedButton() },
   ].filter((r) => r.control);
 
   return (
