@@ -288,6 +288,8 @@ async function transcriptView(cdp: Session) {
   check("mp4 renders as a playable <video>", (media?.video ?? 0) === 1, media);
   check("mp3 renders as a playable <audio>", (media?.audio ?? 0) === 1, media);
 
+  await imageGallery(cdp);
+
   const link = await textPoint(cdp, ".chat-transcript", "file.ts:42");
   check("file link is on screen", link != null);
   if (link) {
@@ -305,6 +307,75 @@ async function transcriptView(cdp: Session) {
     );
     if (at) await closeActiveTab(cdp);
   }
+}
+
+const lightboxState = (cdp: Session) =>
+  cdp.evaluate<{ file: string; counter: string } | null>(`(() => {
+    const img = document.querySelector("body > div.fixed img[alt=preview]");
+    if (!img) return null;
+    const counter = [...img.parentElement.querySelectorAll("div")]
+      .map((d) => d.innerText.trim()).find((t) => / \\/ /.test(t)) ?? "";
+    return { file: decodeURIComponent(img.src).split("/").pop(), counter };
+  })()`);
+
+async function clickLightboxButton(cdp: Session, label: string) {
+  const at = await cdp.evaluate<{ x: number; y: number } | null>(`(() => {
+    const b = document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)});
+    if (!b) return null;
+    const r = b.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  })()`);
+  if (!at) throw new Error(`no lightbox button ${label}`);
+  await cdp.click(at.x, at.y);
+  await sleep(400);
+}
+
+async function imageGallery(cdp: Session) {
+  console.log("— embedded image gallery");
+  const first = await cdp.evaluate<{ x: number; y: number } | null>(`(() => {
+    const root = [...document.querySelectorAll(".chat-transcript")]
+      .find((r) => r.getBoundingClientRect().height > 0);
+    const img = [...root.querySelectorAll("img")]
+      .find((i) => decodeURIComponent(i.src).endsWith("/shot.png"));
+    if (!img) return null;
+    img.scrollIntoView({ block: "center" });
+    const r = img.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  })()`);
+  check("first embedded image is on screen", first != null);
+  if (!first) return;
+  await sleep(300);
+  await cdp.click(first.x, first.y);
+  await sleep(500);
+  await shot(cdp, "gallery-open");
+  let s = await lightboxState(cdp);
+  check(
+    "clicking an embedded image opens it in the lightbox",
+    s?.file === "shot.png" && s.counter === "1 / 2",
+    s,
+  );
+  await cdp.key("ArrowRight");
+  await sleep(400);
+  s = await lightboxState(cdp);
+  await shot(cdp, "gallery-arrow-right");
+  check(
+    "→ steps to the next embedded image",
+    s?.file === "shot2.png" && s.counter === "2 / 2",
+    s,
+  );
+  await cdp.key("ArrowLeft");
+  await sleep(400);
+  s = await lightboxState(cdp);
+  check("← steps back", s?.file === "shot.png" && s.counter === "1 / 2", s);
+  await clickLightboxButton(cdp, "Next image");
+  s = await lightboxState(cdp);
+  check("right-edge button steps forward", s?.file === "shot2.png", s);
+  await clickLightboxButton(cdp, "Previous image");
+  s = await lightboxState(cdp);
+  check("left-edge button steps back", s?.file === "shot.png", s);
+  await cdp.key("Escape");
+  await sleep(400);
+  check("Escape closes the lightbox", (await lightboxState(cdp)) == null);
 }
 
 const fileCaretSrc = `() => {

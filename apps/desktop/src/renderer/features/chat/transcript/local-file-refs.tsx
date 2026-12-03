@@ -1,7 +1,17 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { ImageLightbox } from "@/renderer/components/image-lightbox";
 import type { MarkdownHost } from "@plan/shared/components/markdown";
 import { useTheme } from "@plan/shared/components/theme-provider";
 import { basename } from "@plan/shared/lib/path";
+import { cn } from "@plan/shared/lib/utils";
 import type { FileRefLocation } from "@/common/shared-types";
 import { OpenPathMenu } from "@/renderer/features/external-apps/open-in-menu";
 import { mediaKind } from "@/renderer/features/files/image-paths";
@@ -13,6 +23,83 @@ import {
   useFileRefHost,
   type FileRefHost,
 } from "@/renderer/features/files/file-ref";
+
+interface ImageGallery {
+  register: (img: HTMLImageElement) => () => void;
+  open: (img: HTMLImageElement) => void;
+}
+
+const ImageGalleryContext = createContext<ImageGallery | null>(null);
+
+const inDocumentOrder = (a: Node, b: Node) =>
+  a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+
+/** Embedded images shown inside it open in one lightbox, ←/→ stepping through them in reading order. */
+export function ImageGalleryScope({ children }: { children: ReactNode }) {
+  const images = useRef(new Set<HTMLImageElement>());
+  const [view, setView] = useState<{ srcs: string[]; index: number } | null>(
+    null,
+  );
+  const gallery = useMemo<ImageGallery>(
+    () => ({
+      register: (img) => {
+        images.current.add(img);
+        return () => images.current.delete(img);
+      },
+      open: (img) => {
+        const ordered = [...images.current].sort(inDocumentOrder);
+        setView({
+          srcs: ordered.map((i) => i.src),
+          index: ordered.indexOf(img),
+        });
+      },
+    }),
+    [],
+  );
+  return (
+    <ImageGalleryContext.Provider value={gallery}>
+      {children}
+      {view && (
+        <ImageLightbox
+          srcs={view.srcs}
+          index={view.index}
+          onClose={() => setView(null)}
+        />
+      )}
+    </ImageGalleryContext.Provider>
+  );
+}
+
+function GalleryImage({
+  src,
+  alt,
+  onError,
+}: {
+  src: string;
+  alt: string;
+  onError: () => void;
+}) {
+  const gallery = useContext(ImageGalleryContext);
+  const ref = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    if (gallery && ref.current) return gallery.register(ref.current);
+  }, [gallery]);
+  return (
+    <img
+      ref={ref}
+      src={src}
+      alt={alt}
+      onError={onError}
+      onClick={
+        gallery ? () => ref.current && gallery.open(ref.current) : undefined
+      }
+      className={cn(
+        "block max-h-[480px] max-w-full",
+        gallery && "cursor-zoom-in",
+      )}
+    />
+  );
+}
 
 /** undefined while the disk check runs, null when no such file exists. */
 function useLocatedRef(host: FileRefHost, ref: string) {
@@ -122,14 +209,7 @@ function MediaElement({
       />
     );
   }
-  return (
-    <img
-      src={src}
-      alt={alt}
-      onError={onError}
-      className="block max-h-[480px] max-w-full"
-    />
-  );
+  return <GalleryImage src={src} alt={alt} onError={onError} />;
 }
 
 function LocalMedia({

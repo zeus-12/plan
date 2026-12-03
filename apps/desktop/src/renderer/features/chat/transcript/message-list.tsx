@@ -33,7 +33,10 @@ import {
   Markdown,
   MarkdownHostContext,
 } from "@plan/shared/components/markdown";
-import { useLocalFilesMarkdownHost } from "./local-file-refs";
+import {
+  ImageGalleryScope,
+  useLocalFilesMarkdownHost,
+} from "./local-file-refs";
 import {
   chatScrollKey,
   getChatScroll,
@@ -2741,184 +2744,188 @@ export const MessageList = memo(function MessageList({
                           isUser ? "justify-end" : "justify-start",
                         )}
                       >
-                        {(() => {
-                          const partNodes = m.parts.map((p, i) => {
-                            const partKey = `${m.uuid}:${i}`;
-                            // Edit/MultiEdit/ExitPlanMode parts the plan card subsumes.
-                            if (hiddenParts.has(partKey)) return null;
-                            // tool_result renders inline within its tool_use; an empty
-                            // wrapper here would add a stray flex gap.
-                            if (p.kind === "tool_result") return null;
-                            const planVersionIndex =
-                              planVersionByPart.get(partKey) ?? -1;
-                            return (
-                              <PartView
-                                key={i}
-                                messageUuid={m.uuid}
-                                partIndex={i}
-                                partAnns={partMap?.get(i) ?? EMPTY_PART_ANNS}
-                                repaintNonce={repaintNonce}
-                                pendingCover={
-                                  pending
-                                    ? coverForSpanPart(
-                                        pending.data.start,
-                                        pending.data.end,
-                                        m.uuid,
-                                        i,
-                                        partOrder,
-                                      )
-                                    : null
-                                }
-                                onClickAnnotation={handleClickAnnotation}
-                                part={p}
-                                message={m}
-                                result={
-                                  p.kind === "tool_use"
-                                    ? resultByToolUseId.get(p.id)
-                                    : undefined
-                                }
-                                terminalReady={terminalReady}
-                                onSendKeys={onSendKeys}
-                                planVersions={
-                                  planVersionIndex >= 0
-                                    ? planVersions
-                                    : EMPTY_PLAN_VERSIONS
-                                }
-                                planVersionIndex={planVersionIndex}
-                                encoded={encoded}
-                                planShowsBody={
-                                  planVersionIndex >= 0 && find.open
-                                }
-                                bashJoin={bashJoin}
-                                findOpen={isBash ? find.open : false}
-                              />
-                            );
-                          });
-                          if (!isUser) {
-                            return (
-                              <div
-                                className={cn(
-                                  "flex w-full flex-col",
-                                  // Matches the 12px two rows of the run sit apart
-                                  // (pb-2 + pt-1), so the summary line joins the
-                                  // same rhythm instead of clamping to what it opens.
-                                  run && idx === run.start ? "gap-3" : "gap-1",
-                                )}
-                              >
-                                {run && idx === run.start && (
-                                  <ToolRunHeader
-                                    label={run.label}
-                                    open
-                                    live={run === liveRun}
-                                    onToggle={() => toggleRun(run.key)}
-                                  />
-                                )}
-                                <div className="flex w-full flex-col gap-1.5">
-                                  {partNodes}
-                                </div>
-                                {run &&
-                                  runCapped &&
-                                  idx === run.peekEnd &&
-                                  run.peekEnd < run.end && (
-                                    <ToolRunMore
-                                      hidden={run.end - run.peekEnd}
-                                      onShowAll={() => showWholeRun(run.key)}
+                        <ImageGalleryScope>
+                          {(() => {
+                            const partNodes = m.parts.map((p, i) => {
+                              const partKey = `${m.uuid}:${i}`;
+                              // Edit/MultiEdit/ExitPlanMode parts the plan card subsumes.
+                              if (hiddenParts.has(partKey)) return null;
+                              // tool_result renders inline within its tool_use; an empty
+                              // wrapper here would add a stray flex gap.
+                              if (p.kind === "tool_result") return null;
+                              const planVersionIndex =
+                                planVersionByPart.get(partKey) ?? -1;
+                              return (
+                                <PartView
+                                  key={i}
+                                  messageUuid={m.uuid}
+                                  partIndex={i}
+                                  partAnns={partMap?.get(i) ?? EMPTY_PART_ANNS}
+                                  repaintNonce={repaintNonce}
+                                  pendingCover={
+                                    pending
+                                      ? coverForSpanPart(
+                                          pending.data.start,
+                                          pending.data.end,
+                                          m.uuid,
+                                          i,
+                                          partOrder,
+                                        )
+                                      : null
+                                  }
+                                  onClickAnnotation={handleClickAnnotation}
+                                  part={p}
+                                  message={m}
+                                  result={
+                                    p.kind === "tool_use"
+                                      ? resultByToolUseId.get(p.id)
+                                      : undefined
+                                  }
+                                  terminalReady={terminalReady}
+                                  onSendKeys={onSendKeys}
+                                  planVersions={
+                                    planVersionIndex >= 0
+                                      ? planVersions
+                                      : EMPTY_PLAN_VERSIONS
+                                  }
+                                  planVersionIndex={planVersionIndex}
+                                  encoded={encoded}
+                                  planShowsBody={
+                                    planVersionIndex >= 0 && find.open
+                                  }
+                                  bashJoin={bashJoin}
+                                  findOpen={isBash ? find.open : false}
+                                />
+                              );
+                            });
+                            if (!isUser) {
+                              return (
+                                <div
+                                  className={cn(
+                                    "flex w-full flex-col",
+                                    // Matches the 12px two rows of the run sit apart
+                                    // (pb-2 + pt-1), so the summary line joins the
+                                    // same rhythm instead of clamping to what it opens.
+                                    run && idx === run.start
+                                      ? "gap-3"
+                                      : "gap-1",
+                                  )}
+                                >
+                                  {run && idx === run.start && (
+                                    <ToolRunHeader
+                                      label={run.label}
+                                      open
+                                      live={run === liveRun}
+                                      onToggle={() => toggleRun(run.key)}
                                     />
                                   )}
-                                {turnFilesByRow.has(idx) && (
-                                  <TurnFilesStrip
-                                    files={turnFilesByRow.get(idx)!}
-                                    encoded={encoded}
-                                    cwd={cwd}
-                                  />
-                                )}
-                                {/* Only on the newest turn's last row, once the
-                                  reply has finished. */}
-                                {idx === replyMeta?.idx && !working && (
-                                  <div
-                                    className="flex items-center gap-[7px] pl-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
-                                    data-find-skip=""
-                                  >
-                                    <TimeAgo
-                                      ts={m.timestamp}
-                                      variant="message"
-                                      className="text-[11px] text-[var(--text-tertiary)]"
-                                    />
-                                    <CopyButton
-                                      getText={() => replyMeta.text}
-                                    />
+                                  <div className="flex w-full flex-col gap-1.5">
+                                    {partNodes}
                                   </div>
-                                )}
-                              </div>
-                            );
-                          }
-                          const imageOnly = isImageOnlyMessage(m);
-                          return (
-                            <div className="flex max-w-[80%] flex-col items-end gap-1">
-                              {/* An abandoned prompt keeps its bubble — you did type
+                                  {run &&
+                                    runCapped &&
+                                    idx === run.peekEnd &&
+                                    run.peekEnd < run.end && (
+                                      <ToolRunMore
+                                        hidden={run.end - run.peekEnd}
+                                        onShowAll={() => showWholeRun(run.key)}
+                                      />
+                                    )}
+                                  {turnFilesByRow.has(idx) && (
+                                    <TurnFilesStrip
+                                      files={turnFilesByRow.get(idx)!}
+                                      encoded={encoded}
+                                      cwd={cwd}
+                                    />
+                                  )}
+                                  {/* Only on the newest turn's last row, once the
+                                  reply has finished. */}
+                                  {idx === replyMeta?.idx && !working && (
+                                    <div
+                                      className="flex items-center gap-[7px] pl-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                                      data-find-skip=""
+                                    >
+                                      <TimeAgo
+                                        ts={m.timestamp}
+                                        variant="message"
+                                        className="text-[11px] text-[var(--text-tertiary)]"
+                                      />
+                                      <CopyButton
+                                        getText={() => replyMeta.text}
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            }
+                            const imageOnly = isImageOnlyMessage(m);
+                            return (
+                              <div className="flex max-w-[80%] flex-col items-end gap-1">
+                                {/* An abandoned prompt keeps its bubble — you did type
                           it — but drops the fill for a dashed edge, so it reads
                           as a draft that never left. */}
-                              <div
-                                className={cn(
-                                  "flex gap-1.5",
-                                  aborted && "opacity-55",
-                                  imageOnly
-                                    ? // Attachments carry their own edges: no bubble
-                                      // to draw a second border inside them, and they
-                                      // wrap sideways instead of stacking.
-                                      "w-fit flex-wrap justify-end"
-                                    : [
-                                        "w-full flex-col rounded-2xl rounded-br-sm border border-[var(--border)] px-3.5 py-2",
-                                        aborted
-                                          ? "border-dashed bg-transparent"
-                                          : "bg-[var(--bg-surface)]",
-                                      ],
-                                )}
-                                style={
-                                  imageOnly
-                                    ? { maxWidth: IMAGE_GRID_MAX_W }
-                                    : undefined
-                                }
-                              >
-                                {imageOnly ? (
-                                  partNodes
-                                ) : (
-                                  <CollapsibleUserMessage
-                                    reveal={idx === findRow}
-                                  >
-                                    {partNodes}
-                                  </CollapsibleUserMessage>
-                                )}
-                              </div>
-                              {/* Meta row sits outside the bubble, bottom-right, and
+                                <div
+                                  className={cn(
+                                    "flex gap-1.5",
+                                    aborted && "opacity-55",
+                                    imageOnly
+                                      ? // Attachments carry their own edges: no bubble
+                                        // to draw a second border inside them, and they
+                                        // wrap sideways instead of stacking.
+                                        "w-fit flex-wrap justify-end"
+                                      : [
+                                          "w-full flex-col rounded-2xl rounded-br-sm border border-[var(--border)] px-3.5 py-2",
+                                          aborted
+                                            ? "border-dashed bg-transparent"
+                                            : "bg-[var(--bg-surface)]",
+                                        ],
+                                  )}
+                                  style={
+                                    imageOnly
+                                      ? { maxWidth: IMAGE_GRID_MAX_W }
+                                      : undefined
+                                  }
+                                >
+                                  {imageOnly ? (
+                                    partNodes
+                                  ) : (
+                                    <CollapsibleUserMessage
+                                      reveal={idx === findRow}
+                                    >
+                                      {partNodes}
+                                    </CollapsibleUserMessage>
+                                  )}
+                                </div>
+                                {/* Meta row sits outside the bubble, bottom-right, and
                           waits for a hover — except on an abandoned prompt,
                           where "Not sent" is the whole point. */}
-                              <div
-                                className={cn(
-                                  "flex items-center gap-[7px] pr-0.5 transition-opacity",
-                                  !aborted &&
-                                    "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
-                                )}
-                                data-find-skip=""
-                              >
-                                {aborted && (
-                                  <span
+                                <div
+                                  className={cn(
+                                    "flex items-center gap-[7px] pr-0.5 transition-opacity",
+                                    !aborted &&
+                                      "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+                                  )}
+                                  data-find-skip=""
+                                >
+                                  {aborted && (
+                                    <span
+                                      className="text-[11px] text-[var(--text-tertiary)]"
+                                      title="You interrupted this before it reached Claude, so it was never part of the conversation."
+                                    >
+                                      Not sent
+                                    </span>
+                                  )}
+                                  <TimeAgo
+                                    ts={m.timestamp}
+                                    variant="message"
                                     className="text-[11px] text-[var(--text-tertiary)]"
-                                    title="You interrupted this before it reached Claude, so it was never part of the conversation."
-                                  >
-                                    Not sent
-                                  </span>
-                                )}
-                                <TimeAgo
-                                  ts={m.timestamp}
-                                  variant="message"
-                                  className="text-[11px] text-[var(--text-tertiary)]"
-                                />
-                                <CopyButton getText={() => messageText(m)} />
+                                  />
+                                  <CopyButton getText={() => messageText(m)} />
+                                </div>
                               </div>
-                            </div>
-                          );
-                        })()}
+                            );
+                          })()}
+                        </ImageGalleryScope>
                       </div>
                     </div>
                   );
