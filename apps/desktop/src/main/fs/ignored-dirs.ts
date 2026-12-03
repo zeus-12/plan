@@ -1,17 +1,6 @@
 /**
- * Directory names we never descend into — VCS internals plus the heavy,
- * generated, or dependency dirs that bloat a recursive walk without ever being
- * something the UI cares about. Matched by exact name at any depth.
- *
- * Shared by the file finder ({@link ./project-files.ts}) and the worktree
- * watcher ({@link ./worktree-watcher.ts}) so the two can't drift apart: when a
- * project folder is a *container* of several nested git repos, this set must
- * cover each nested repo's build/dependency trees (`target`, `vendor`, `venv`,
- * `Pods`, `DerivedData`, …) or the finder walks hundreds of thousands of files
- * and the watcher fires on their constant churn.
- *
- * Fixed list on purpose: predictable, fast, and identical with or without git
- * (no `.gitignore` parsing, no `git` subprocess).
+ * Directories skipped wherever git's ignore rules don't apply: folders outside
+ * any repo in the file list, and every event in the worktree watcher.
  */
 export const IGNORED_DIRS = new Set([
   ".git",
@@ -53,11 +42,4 @@ export const IGNORED_DIRS = new Set([
   "tmp",
 ]);
 
-/**
- * File names we never surface in the Files tab, ⌘P finder, `@`-mentions, or
- * search — OS/editor junk that's noise in a file list and never something the
- * user opens (macOS `.DS_Store`, Windows `Thumbs.db`/`Desktop.ini`). Matched by
- * exact name at any depth, mirroring {@link IGNORED_DIRS}. This is the same set
- * an editor like VS Code hides by default via its `files.exclude` setting.
- */
 export const IGNORED_FILES = new Set([".DS_Store", "Thumbs.db", "Desktop.ini"]);

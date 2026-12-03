@@ -96,6 +96,7 @@ interface Props {
 
   projectFiles: string[];
   projectFilesLoading: boolean;
+  projectFilesTruncated: boolean;
   selectedProjectFile: string | null;
   onSelectProjectFile: (path: string) => void;
   /** Open a project-wide search hit: relative path + 1-based line + char range. */
@@ -335,6 +336,7 @@ export const MiddleSidebar = memo(function MiddleSidebar({
   sessionsLoading,
   projectFiles,
   projectFilesLoading,
+  projectFilesTruncated,
   selectedProjectFile,
   onSelectProjectFile,
   onOpenSearchResult,
@@ -635,6 +637,7 @@ export const MiddleSidebar = memo(function MiddleSidebar({
               activeFilePath={activeFilePath}
               onSelect={onSelectProjectFile}
               loading={projectFilesLoading}
+              truncated={projectFilesTruncated}
             />
           </TabsContent>
 

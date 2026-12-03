@@ -51,8 +51,10 @@ export async function git(
     }>((resolve, reject) => {
       let out = "";
       let err = "";
-      proc.stdout?.on("data", (c) => (out += c.toString()));
-      proc.stderr?.on("data", (c) => (err += c.toString()));
+      proc.stdout?.setEncoding("utf8");
+      proc.stderr?.setEncoding("utf8");
+      proc.stdout?.on("data", (c: string) => (out += c));
+      proc.stderr?.on("data", (c: string) => (err += c));
       proc.on("error", reject);
       proc.on("close", () => resolve({ stdout: out, stderr: err }));
     });

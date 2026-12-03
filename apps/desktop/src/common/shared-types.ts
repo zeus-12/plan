@@ -734,6 +734,13 @@ export type FileRefLocation = {
   col: number | null;
 } & ({ kind: "project"; relPath: string } | { kind: "outside" });
 
+export const PROJECT_FILE_LIMIT = 20000;
+
+export interface ProjectFileIndex {
+  files: string[];
+  truncated: boolean;
+}
+
 /** One project file read for the viewer. */
 export interface ProjectFile {
   text: string;

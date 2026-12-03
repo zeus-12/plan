@@ -40,7 +40,7 @@ async function buildFileIndex(encoded: string): Promise<FileIndex> {
     console.error("[mentions] listProjectFiles missing — relaunch the app.");
     return { entries: [], fuse: new Fuse<FileEntry>([]), at: Date.now() };
   }
-  const files = (await window.electronAPI.listProjectFiles(encoded)) ?? [];
+  const { files } = await window.electronAPI.listProjectFiles(encoded);
   // Derive every ancestor folder from the flat file list.
   const folders = new Set<string>();
   for (const f of files) {

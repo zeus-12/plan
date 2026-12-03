@@ -56,6 +56,7 @@ import type {
   PushPreview,
   NotesData,
   ProjectFile,
+  ProjectFileIndex,
   ScratchData,
   SearchOptions,
   SearchResult,
@@ -240,7 +241,7 @@ export interface IpcInvokeContract {
   };
 
   // Project files / skills / Claude config
-  "files:list": { args: [encoded: string]; result: string[] };
+  "files:list": { args: [encoded: string]; result: ProjectFileIndex };
   "files:read": {
     args: [encoded: string, relPath: string];
     result: ProjectFile | null;

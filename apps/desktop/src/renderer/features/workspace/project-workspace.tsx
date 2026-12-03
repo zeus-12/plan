@@ -1214,6 +1214,7 @@ function ProjectWorkspaceImpl({
   // Indexed lazily the first time the Files tab (or ⌘P) is used, then cached
   // for this project mount. The list is also the source for the ⌘P finder.
   const [projectFiles, setProjectFiles] = useState<string[]>([]);
+  const [projectFilesTruncated, setProjectFilesTruncated] = useState(false);
   const [projectFilesLoading, setProjectFilesLoading] = useState(false);
   // Ref (not state) so a failed attempt doesn't permanently lock indexing and
   // the callback identity stays stable (no effect loop).
@@ -1261,8 +1262,9 @@ function ProjectWorkspaceImpl({
         filesRequestedRef.current = false;
         return;
       }
-      const list = await fn(project.encoded);
-      setProjectFiles(Array.isArray(list) ? list : []);
+      const index = await fn(project.encoded);
+      setProjectFiles(index.files);
+      setProjectFilesTruncated(index.truncated);
     } catch (e) {
       console.error("[files] index failed:", e);
       filesRequestedRef.current = false; // allow a retry
@@ -2898,6 +2900,7 @@ function ProjectWorkspaceImpl({
                 sessionsLoading={sessionsLoading}
                 projectFiles={projectFiles}
                 projectFilesLoading={projectFilesLoading}
+                projectFilesTruncated={projectFilesTruncated}
                 selectedProjectFile={
                   openKind === "files" ? selectedProjectFile : null
                 }

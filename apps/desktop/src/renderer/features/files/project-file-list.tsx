@@ -10,12 +10,14 @@ import {
   type FileTreeRow,
 } from "./file-tree";
 import { Chevron } from "@/renderer/components/chevron";
+import { PROJECT_FILE_LIMIT } from "@/common/shared-types";
 
 interface Props {
   files: string[];
   selected: string | null;
   onSelect: (path: string) => void;
   loading: boolean;
+  truncated: boolean;
   /** The file of interest from another tab (e.g. an open diff) — highlighted
    * distinctly from the explicit selection so it's locatable across tabs. */
   activeFilePath?: string | null;
@@ -35,6 +37,7 @@ export function ProjectFileList({
   selected,
   onSelect,
   loading,
+  truncated,
   activeFilePath,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -158,6 +161,12 @@ export function ProjectFileList({
               );
             })}
           </div>
+        </div>
+      )}
+      {!loading && truncated && (
+        <div className="shrink-0 border-t border-[var(--border)] px-3 py-1.5 font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-tertiary)]">
+          Only {PROJECT_FILE_LIMIT.toLocaleString()} files listed — the project
+          has more
         </div>
       )}
     </div>
