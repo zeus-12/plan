@@ -138,8 +138,10 @@ function mruScope(encoded: string): string {
 
 const store = new Map<string, TabsState>();
 const listeners = new Set<() => void>();
+let version = 0;
 
 function emit() {
+  version++;
   listeners.forEach((l) => l());
 }
 
@@ -308,6 +310,13 @@ export function setActiveProjectTab(encoded: string, id: string) {
   if (cur.activeId === id) return;
   if (!cur.tabs.some((t) => t.id === id)) return;
   set(encoded, { ...cur, activeId: id });
+}
+
+const getVersion = () => version;
+
+/** Bumps on any tab change in any worktree. */
+export function useTabsVersion(): number {
+  return useSyncExternalStore(subscribe, getVersion, getVersion);
 }
 
 export function useActiveTabId(encoded: string | null): string | null {

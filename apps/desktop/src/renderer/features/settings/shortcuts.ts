@@ -93,7 +93,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       },
       {
         id: "cycleTabs",
-        label: "Cycle open tabs (next / prev)",
+        label:
+          "Cycle open tabs, or chats everywhere if set in Settings (next / prev)",
         chords: [
           { mods: ["ctrl"], key: "Tab" },
           { mods: ["ctrl", "shift"], key: "Tab" },

@@ -119,7 +119,6 @@ import {
   searchProjectFiles,
 } from "@/main/fs/project-files";
 import { readSentFile } from "@/main/fs/sent-file";
-import { locateFileRef } from "@/main/fs/file-refs";
 import { listSkills } from "./providers/claude-code/skills";
 import { getProjectIcons } from "@/main/fs/project-icons";
 import { checkForUpdate } from "@/main/app/updates";
@@ -654,8 +653,6 @@ const invokeHandlers: {
   "files:path": (_e, encoded, relPath) =>
     resolveProjectFilePath(encoded, relPath),
   "files:readSent": (_e, path) => readSentFile(path),
-  "files:locateRef": (_e, encoded, candidates) =>
-    locateFileRef(encoded, candidates),
   "files:search": async (_e, encoded, query, opts) => {
     // Never let an unexpected throw reject the IPC (which surfaces as an
     // opaque "Search failed" in the UI) — return it as a structured error.
@@ -793,8 +790,7 @@ const invokeHandlers: {
     openInExternalApp(appId, encoded, relPath, subPath),
   "apps:resolvePath": (_e, encoded, relPath, subPath) =>
     resolveTargetPath(encoded, relPath, subPath),
-  "apps:openPath": (_e, appId, path, line) =>
-    openPathInExternalApp(appId, path, line ?? null),
+  "apps:openPath": (_e, appId, path) => openPathInExternalApp(appId, path),
 
   // Per-worktree scratchpad: durable notepad content persisted to ~/.plan.
   "scratch:read": (_e, encoded) => readScratch(encoded),

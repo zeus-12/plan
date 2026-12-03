@@ -9,18 +9,13 @@ import {
 import { createPortal } from "react-dom";
 import type { ExternalApp } from "@/common/shared-types";
 import { basename } from "@plan/shared/lib/path";
-import {
-  appsFor,
-  useDefaultExternalApp,
-  useExternalApps,
-  type OpenTarget,
-} from "./external-apps-store";
+import { useDefaultExternalApp, useExternalApps } from "./external-apps-store";
 import { cn } from "@plan/shared/lib/utils";
 
 /**
- * "Open in…" — a split control: the left half opens the target in its default
- * app, the chevron picks a different one (and that pick becomes the default for
- * the header, or for that file extension). Renders nothing until main has confirmed at least one installed app,
+ * "Open in…" — a split control: the left half opens the target in the current
+ * default app, the chevron picks a different one (and that pick becomes the new
+ * default). Renders nothing until main has confirmed at least one installed app,
  * so the menu never offers something that isn't there.
  *
  * Two targets exist. {@link OpenInMenu} addresses a workspace path the way the
@@ -135,7 +130,6 @@ function placeMenu(
  * the menu, and the keyboard picks. What "open" means is the caller's business.
  */
 function AppSplitButton({
-  target,
   onOpen,
   onCopyPath,
   title,
@@ -144,14 +138,13 @@ function AppSplitButton({
    *  carries this control stand off from every other tool row. */
   compact = false,
 }: {
-  target: OpenTarget;
   onOpen: (appId: string) => Promise<{ ok: boolean; error?: string }>;
   onCopyPath: () => Promise<string>;
   title: (app: ExternalApp) => string;
   compact?: boolean;
 }) {
-  const apps = appsFor(useExternalApps(), target);
-  const [defaultApp, setDefaultApp] = useDefaultExternalApp(target);
+  const apps = useExternalApps();
+  const [defaultApp, setDefaultApp] = useDefaultExternalApp();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -340,7 +333,6 @@ export function OpenInMenu({ encoded, relPath = null, subPath = "" }: Props) {
   const targetLabel = relPath ? "file" : "project";
   return (
     <AppSplitButton
-      target={{ scope: "header", isFolder: relPath === null }}
       onOpen={(appId) =>
         window.electronAPI.openInExternalApp(appId, encoded, relPath, subPath)
       }
@@ -352,23 +344,17 @@ export function OpenInMenu({ encoded, relPath = null, subPath = "" }: Props) {
   );
 }
 
-/** The same control for a file addressed by absolute path. Editors that take a
- *  position open it at `line`. */
+/** The same control for a file addressed by absolute path. */
 export function OpenPathMenu({
   path,
-  line = null,
   compact = false,
 }: {
   path: string;
-  line?: number | null;
   compact?: boolean;
 }) {
   return (
     <AppSplitButton
-      target={{ scope: "file", path }}
-      onOpen={(appId) =>
-        window.electronAPI.openPathInExternalApp(appId, path, line)
-      }
+      onOpen={(appId) => window.electronAPI.openPathInExternalApp(appId, path)}
       onCopyPath={() => Promise.resolve(path)}
       title={(app) => `Open ${basename(path)} in ${app.label}`}
       compact={compact}

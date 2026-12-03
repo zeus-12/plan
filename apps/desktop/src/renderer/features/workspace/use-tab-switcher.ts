@@ -120,9 +120,11 @@ function cycle(code: string, dir: 1 | -1) {
     (c) => c.isEnabled() && c.isTrigger(code) && c.getItems().length > 0,
   );
   if (!ch) return;
+  const len = ch.getItems().length;
+  const current = ch.getCurrentIndex();
   active = {
     id: ch.id,
-    index: step(ch.getCurrentIndex(), ch.getItems().length, dir),
+    index: current < 0 ? (dir === 1 ? 0 : len - 1) : step(current, len, dir),
   };
   emit();
 }
@@ -200,7 +202,7 @@ interface Options<T> {
   triggerCodes: string[];
   /** Items in display order — MRU-ordered, current item first. */
   items: T[];
-  /** Index of the active item — the cycle's starting point. */
+  /** Index of the active item — the cycle's starting point; -1 when none is. */
   currentIndex: number;
   onCommit: (item: T) => void;
 }

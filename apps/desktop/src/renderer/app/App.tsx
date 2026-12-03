@@ -96,7 +96,10 @@ import { relocateSessionUnread } from "@/renderer/features/sessions/unread-respo
 import { chatTerminalId } from "@/common/terminal-ids";
 import { forgetProject } from "@/renderer/features/chat/composer/composer-memory";
 import { AttentionSwitcher } from "@/renderer/features/sessions/attention-switcher";
-import type { AttentionTarget } from "@/renderer/features/sessions/attention-switcher";
+import {
+  ChatSwitcher,
+  type ChatTarget,
+} from "@/renderer/features/workspace/chat-switcher";
 import { pushToast } from "@/renderer/lib/toast-store";
 import {
   getMruScopeVersion,
@@ -905,12 +908,8 @@ function Shell() {
     [navHistory, isLiveLocation, selectWorktree, selectProject],
   );
 
-  // ── Global attention switcher (double-tap Ctrl) ─────────────────────
-  // Self-contained in ./attention-switcher; App only supplies the data it
-  // already has and the landing action. Deleting the feature = remove that
-  // file, this callback, and the <AttentionSwitcher/> mount below.
-  const handleAttentionNavigate = useCallback(
-    (t: AttentionTarget) => {
+  const navigateToChat = useCallback(
+    (t: ChatTarget) => {
       openProjectTab(t.encoded, makeChatTab(t.sessionId));
       if (t.worktreeId) selectWorktree(t.projectEncoded, t.worktreeId);
       else selectProject(t.encoded);
@@ -1105,7 +1104,15 @@ function Shell() {
         <AttentionSwitcher
           projects={activeProjects}
           worktreesByProject={allWorktrees.byProject}
-          onNavigate={handleAttentionNavigate}
+          onNavigate={navigateToChat}
+        />
+      )}
+      {showChats && (
+        <ChatSwitcher
+          projects={activeProjects}
+          worktreesByProject={allWorktrees.byProject}
+          currentEncoded={activeTarget?.encoded ?? null}
+          onNavigate={navigateToChat}
         />
       )}
       <SwipeNavigation canNavigate={canNavigate} navigate={navigate} />
