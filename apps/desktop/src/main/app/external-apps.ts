@@ -39,8 +39,14 @@ interface AppDefinition {
  */
 type CliStyle = "vscode" | "paths";
 
-function cliArgs(style: CliStyle, root: string, file: string): string[] {
-  return style === "vscode" ? [root, "--goto", file] : [root, file];
+function cliArgs(
+  style: CliStyle,
+  root: string,
+  file: string,
+  line: number | null,
+): string[] {
+  const at = line == null ? file : `${file}:${line}`;
+  return style === "vscode" ? [root, "--goto", at] : [root, at];
 }
 
 /** The launcher every VS Code fork ships, `<bin>` being its own command name. */
@@ -62,6 +68,18 @@ const APPS: readonly AppDefinition[] = [
     label: "Finder",
     bundleIds: ["com.apple.finder"],
     kind: "file-manager",
+  },
+  {
+    id: "preview",
+    label: "Preview",
+    bundleIds: ["com.apple.Preview"],
+    kind: "viewer",
+  },
+  {
+    id: "quicktime",
+    label: "QuickTime Player",
+    bundleIds: ["com.apple.QuickTimePlayerX"],
+    kind: "viewer",
   },
 
   {
@@ -422,11 +440,15 @@ async function launch(
   appId: string,
   root: string,
   target: string,
+  line: number | null = null,
 ): Promise<{ ok: boolean; error?: string }> {
   const found = (await detect()).find((a) => a.id === appId);
   if (!found) return { ok: false, error: "That app is no longer installed." };
 
   const dir = await isDirectory(target);
+  if (dir && found.kind === "viewer") {
+    return { ok: false, error: `${found.label} opens files, not folders.` };
+  }
   // A terminal opens a working directory, so a file target means its parent.
   const path = found.kind === "terminal" && !dir ? dirname(target) : target;
 
@@ -437,7 +459,7 @@ async function launch(
   if (found.cli) {
     const r = await run(
       found.cli.command,
-      dir ? [target] : cliArgs(found.cli.style, root, target),
+      dir ? [target] : cliArgs(found.cli.style, root, target, line),
     );
     if (r.ok) return { ok: true };
   }
@@ -474,9 +496,10 @@ export async function openInExternalApp(
 export async function openPathInExternalApp(
   appId: string,
   path: string,
+  line: number | null = null,
 ): Promise<{ ok: boolean; error?: string }> {
   if (!(await pathExists(path))) {
     return { ok: false, error: "That file is no longer there." };
   }
-  return launch(appId, dirname(path), path);
+  return launch(appId, dirname(path), path, line);
 }

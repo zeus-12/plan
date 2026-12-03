@@ -143,6 +143,10 @@ import {
   setCachedTranscripts,
 } from "@/renderer/features/sessions/session-cache";
 import { pushToast } from "@/renderer/lib/toast-store";
+import {
+  FileRefHostContext,
+  type FileRefHost,
+} from "@/renderer/features/files/file-ref";
 import { setReloadOverride } from "@/renderer/lib/reload-override";
 import {
   markNewSession,
@@ -1301,6 +1305,21 @@ function ProjectWorkspaceImpl({
     [openTab],
   );
 
+  const fileRefHost = useMemo<FileRefHost>(
+    () => ({
+      encoded: project.encoded,
+      openInViewer: (relPath, line, col) => {
+        if (line == null) {
+          handleSelectProjectFile(relPath);
+          return;
+        }
+        const col0 = col != null ? Math.max(col - 1, 0) : 0;
+        handleOpenSearchResult(relPath, line, col0, col0, true);
+      },
+    }),
+    [project.encoded, handleSelectProjectFile, handleOpenSearchResult],
+  );
+
   // Clicking a chat in the list opens its conversation in a tab.
   const handleSelectSession = useCallback(
     (id: string) => openChatTab(id),
@@ -2307,11 +2326,14 @@ function ProjectWorkspaceImpl({
       const meta = e.metaKey || e.ctrlKey;
       if (!meta || !e.shiftKey || e.altKey || e.key.toLowerCase() !== "o")
         return;
-      const app = getDefaultExternalApp();
+      const { relPath, subPath } = openTarget(activeTab);
+      const app = getDefaultExternalApp({
+        scope: "header",
+        isFolder: relPath === null,
+      });
       if (!app) return;
       e.preventDefault();
 
-      const { relPath, subPath } = openTarget(activeTab);
       void window.electronAPI
         .openInExternalApp(app.id, project.encoded, relPath, subPath)
         .then((r) => {
@@ -2384,518 +2406,524 @@ function ProjectWorkspaceImpl({
   });
 
   return (
-    <SendToTerminalProvider send={confirmAndRunInNewShell}>
-      <CommentInputProvider input={commentInput}>
-        <SidebarProvider
-          defaultOpen={true}
-          storageKey="plan.middleSidebar.open"
-          // ⌘E toggles this sidebar via a global listener — only wire it for the
-          // visible workspace so a background one doesn't also toggle.
-          shortcut={active ? MIDDLE_SIDEBAR_SHORTCUT : undefined}
-        >
-          {confirmDialog}
-          {pushDialog && (
-            <PushModal
-              preview={pushDialog.preview}
-              repoLabel={
-                repos.length > 1
-                  ? (syncTargets.find((t) => t.subPath === pushDialog.subPath)
-                      ?.repoName ?? null)
-                  : null
-              }
-              onPush={() => handlePush(pushDialog.subPath)}
-              onRefreshPreview={() =>
-                window.electronAPI.pushPreview(
-                  project.encoded,
-                  pushDialog.subPath,
-                )
-              }
-              onClose={() => setPushDialog(null)}
-            />
-          )}
-          {commandSettings && (
-            <CommandsSettingsModal
-              section={commandSettings}
-              runEntries={runEntries}
-              buildEntries={buildEntries}
-              scriptEntries={scriptEntries}
-              repos={repos}
-              isWorktree={isWorktree}
-              onSaveRun={onSaveRun}
-              onSaveBuild={onSaveBuild}
-              onSaveScripts={onSaveScripts}
-              onClose={() => setCommandSettings(null)}
-            />
-          )}
-          {/* Toast host lives at the app root (App.tsx) so it's always mounted. */}
-          <CommandPalette
-            open={paletteMode === "files"}
-            placeholder="Search files in this project…"
-            query={paletteQuery}
-            onQueryChange={setPaletteQuery}
-            items={fileItems}
-            onClose={closePalette}
-            emptyLabel={projectFilesLoading ? "Indexing…" : "No files"}
-          />
-          <CommandPalette
-            open={paletteMode === "switch"}
-            placeholder="Switch to a project or chat…"
-            query={paletteQuery}
-            onQueryChange={setPaletteQuery}
-            items={switchItems}
-            onClose={closePalette}
-          />
-          {tabSwitcher.active && (
-            <SwitcherOverlay
-              title="Tabs & chats"
-              index={tabSwitcher.index}
-              items={switcherEntries.map((e) => {
-                if (e.type === "session") {
-                  return {
-                    key: e.id,
-                    label: e.title,
-                    sub: "Chat",
-                    divider: hasOpenTabs && e.id === firstSessionSwitcherId,
-                    dividerLabel: "Recent chats",
-                  };
-                }
-                const t = e.tab;
-                return {
-                  key: e.id,
-                  label: titleForTab(t),
-                  sub:
-                    t.kind === "chat"
-                      ? "Chat"
-                      : t.kind === "scratch"
-                        ? "Scratchpad"
-                        : t.kind === "semantic"
-                          ? "Semantic diff"
-                          : t.kind === "diff"
-                            ? t.staged
-                              ? "Diff · staged"
-                              : "Diff"
-                            : t.kind === "pr"
-                              ? `PR #${t.number}`
-                              : t.path,
-                };
-              })}
-            />
-          )}
-          {renaming && (
-            <RenameDialog
-              title="Rename chat"
-              placeholder="Chat name"
-              initialName={renaming.name}
-              onSave={(name) => handleRenameSave(renaming.sessionId, name)}
-              onClose={() => setRenaming(null)}
-            />
-          )}
-          <div className="flex h-full w-full flex-row">
-            <div
-              className={cn(
-                "content-card flex min-w-0 flex-1 flex-col",
-                // Project sidebar collapsed → the card is flush to the window edge,
-                // so drop its left divider (it'd otherwise be a stray line there).
-                !projectsSidebarOpen && "content-card--flush-left",
-              )}
-            >
-              <WorkspaceHeader
-                project={project}
-                projectsSidebarOpen={projectsSidebarOpen}
-                branch={headerRepo?.branch ?? null}
+    <FileRefHostContext.Provider value={fileRefHost}>
+      <SendToTerminalProvider send={confirmAndRunInNewShell}>
+        <CommentInputProvider input={commentInput}>
+          <SidebarProvider
+            defaultOpen={true}
+            storageKey="plan.middleSidebar.open"
+            // ⌘E toggles this sidebar via a global listener — only wire it for the
+            // visible workspace so a background one doesn't also toggle.
+            shortcut={active ? MIDDLE_SIDEBAR_SHORTCUT : undefined}
+          >
+            {confirmDialog}
+            {pushDialog && (
+              <PushModal
+                preview={pushDialog.preview}
                 repoLabel={
-                  headerRepo && repos.length > 1
-                    ? repoDisplayName(headerRepo, project.cwd)
+                  repos.length > 1
+                    ? (syncTargets.find((t) => t.subPath === pushDialog.subPath)
+                        ?.repoName ?? null)
                     : null
                 }
-                activeTab={activeTab}
-                chatStatus={chatStatus}
-                activeTerminalId={activeTerminalId}
-                onToggleChatTerminal={toggleChatTerminal}
+                onPush={() => handlePush(pushDialog.subPath)}
+                onRefreshPreview={() =>
+                  window.electronAPI.pushPreview(
+                    project.encoded,
+                    pushDialog.subPath,
+                  )
+                }
+                onClose={() => setPushDialog(null)}
               />
-              <div className="flex min-h-0 flex-1 flex-col">
-                <div
-                  className="flex min-h-0 flex-1 flex-col"
-                  data-swipe-nav-zone
-                >
-                  <TabBar
-                    tabs={tabs}
-                    activeId={activeId}
-                    titleFor={titleForTab}
-                    termIdFor={termIdForTab}
-                    onActivate={setActive}
-                    onClose={closeTab}
-                  />
-                  {/* Each open tab keeps its own MOUNTED view, hidden via CSS when
+            )}
+            {commandSettings && (
+              <CommandsSettingsModal
+                section={commandSettings}
+                runEntries={runEntries}
+                buildEntries={buildEntries}
+                scriptEntries={scriptEntries}
+                repos={repos}
+                isWorktree={isWorktree}
+                onSaveRun={onSaveRun}
+                onSaveBuild={onSaveBuild}
+                onSaveScripts={onSaveScripts}
+                onClose={() => setCommandSettings(null)}
+              />
+            )}
+            {/* Toast host lives at the app root (App.tsx) so it's always mounted. */}
+            <CommandPalette
+              open={paletteMode === "files"}
+              placeholder="Search files in this project…"
+              query={paletteQuery}
+              onQueryChange={setPaletteQuery}
+              items={fileItems}
+              onClose={closePalette}
+              emptyLabel={projectFilesLoading ? "Indexing…" : "No files"}
+            />
+            <CommandPalette
+              open={paletteMode === "switch"}
+              placeholder="Switch to a project or chat…"
+              query={paletteQuery}
+              onQueryChange={setPaletteQuery}
+              items={switchItems}
+              onClose={closePalette}
+            />
+            {tabSwitcher.active && (
+              <SwitcherOverlay
+                title="Tabs & chats"
+                index={tabSwitcher.index}
+                items={switcherEntries.map((e) => {
+                  if (e.type === "session") {
+                    return {
+                      key: e.id,
+                      label: e.title,
+                      sub: "Chat",
+                      divider: hasOpenTabs && e.id === firstSessionSwitcherId,
+                      dividerLabel: "Recent chats",
+                    };
+                  }
+                  const t = e.tab;
+                  return {
+                    key: e.id,
+                    label: titleForTab(t),
+                    sub:
+                      t.kind === "chat"
+                        ? "Chat"
+                        : t.kind === "scratch"
+                          ? "Scratchpad"
+                          : t.kind === "semantic"
+                            ? "Semantic diff"
+                            : t.kind === "diff"
+                              ? t.staged
+                                ? "Diff · staged"
+                                : "Diff"
+                              : t.kind === "pr"
+                                ? `PR #${t.number}`
+                                : t.path,
+                  };
+                })}
+              />
+            )}
+            {renaming && (
+              <RenameDialog
+                title="Rename chat"
+                placeholder="Chat name"
+                initialName={renaming.name}
+                onSave={(name) => handleRenameSave(renaming.sessionId, name)}
+                onClose={() => setRenaming(null)}
+              />
+            )}
+            <div className="flex h-full w-full flex-row">
+              <div
+                className={cn(
+                  "content-card flex min-w-0 flex-1 flex-col",
+                  // Project sidebar collapsed → the card is flush to the window edge,
+                  // so drop its left divider (it'd otherwise be a stray line there).
+                  !projectsSidebarOpen && "content-card--flush-left",
+                )}
+              >
+                <WorkspaceHeader
+                  project={project}
+                  projectsSidebarOpen={projectsSidebarOpen}
+                  branch={headerRepo?.branch ?? null}
+                  repoLabel={
+                    headerRepo && repos.length > 1
+                      ? repoDisplayName(headerRepo, project.cwd)
+                      : null
+                  }
+                  activeTab={activeTab}
+                  chatStatus={chatStatus}
+                  activeTerminalId={activeTerminalId}
+                  onToggleChatTerminal={toggleChatTerminal}
+                />
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div
+                    className="flex min-h-0 flex-1 flex-col"
+                    data-swipe-nav-zone
+                  >
+                    <TabBar
+                      tabs={tabs}
+                      activeId={activeId}
+                      titleFor={titleForTab}
+                      termIdFor={termIdForTab}
+                      onActivate={setActive}
+                      onClose={closeTab}
+                    />
+                    {/* Each open tab keeps its own MOUNTED view, hidden via CSS when
                   inactive — so scroll position, expanded diffs and parsed
                   transcripts survive switching tabs. */}
-                  <div className="relative min-h-0 flex-1">
-                    {tabs.length === 0 && (
-                      <div className="flex h-full items-center justify-center font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-tertiary)]">
-                        No tabs open — pick a chat, diff, or file from the
-                        sidebar.
-                      </div>
-                    )}
+                    <div className="relative min-h-0 flex-1">
+                      {tabs.length === 0 && (
+                        <div className="flex h-full items-center justify-center font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-tertiary)]">
+                          No tabs open — pick a chat, diff, or file from the
+                          sidebar.
+                        </div>
+                      )}
 
-                    {/* Diff tabs — each pane is memoized (see DiffTabPane) so an
+                      {/* Diff tabs — each pane is memoized (see DiffTabPane) so an
                     unrelated re-render doesn't touch every mounted diff. */}
-                    {tabs.map((t) =>
-                      t.kind === "diff" && paneMounted(t.paneKey) ? (
-                        <DiffTabPane
-                          key={t.paneKey}
-                          tab={t}
-                          active={active && t.id === activeId}
-                          encoded={project.encoded}
-                          diff={getFileDiff(t.subPath, t.path)}
-                          revealAnnotation={
-                            commentReveal?.tabId === t.id ? commentReveal : null
-                          }
-                          revealLine={
-                            diffLineReveal?.tabId === t.id
-                              ? diffLineReveal
-                              : null
-                          }
-                          onStageFile={handleStageFile}
-                          onUnstageFile={handleUnstageFile}
-                          onDiscardFile={handleDiscardFile}
-                          onChanged={refreshDiff}
-                          confirm={confirm}
-                        />
-                      ) : null,
-                    )}
-
-                    {/* File tabs */}
-                    {tabs.map((t) =>
-                      t.kind === "file" && paneMounted(t.id) ? (
-                        <FileTabPane
-                          key={t.id}
-                          tab={t}
-                          active={active && t.id === activeId}
-                          encoded={project.encoded}
-                          annotations={
-                            annotationsByProjectFile[t.path] ?? EMPTY_ANN
-                          }
-                          revealTarget={
-                            fileReveal && fileReveal.path === t.path
-                              ? fileReveal
-                              : null
-                          }
-                          revealAnnotation={
-                            commentReveal?.tabId === t.id ? commentReveal : null
-                          }
-                          onAddAnnotation={addProjectFileAnnotation}
-                          onUpdateAnnotation={updateProjectFileAnnotation}
-                          onRemoveAnnotation={removeProjectFileAnnotation}
-                        />
-                      ) : null,
-                    )}
-
-                    {/* Scratchpad — a per-worktree singleton tab. Kept mounted (like
-                    the others) so its undo history and cursor survive switching
-                    away and back. */}
-                    {tabs.map((t) =>
-                      t.kind === "scratch" && paneMounted(t.id) ? (
-                        <div
-                          key={t.id}
-                          className={cn(
-                            "absolute inset-0 min-h-0",
-                            t.id !== activeId && "hidden",
-                          )}
-                        >
-                          <ScratchEditor
-                            encoded={project.encoded}
+                      {tabs.map((t) =>
+                        t.kind === "diff" && paneMounted(t.paneKey) ? (
+                          <DiffTabPane
+                            key={t.paneKey}
+                            tab={t}
                             active={active && t.id === activeId}
-                          />
-                        </div>
-                      ) : null,
-                    )}
-
-                    {tabs.map((t) =>
-                      t.kind === "semantic" && paneMounted(t.id) ? (
-                        <div
-                          key={t.id}
-                          className={cn(
-                            "absolute inset-0 min-h-0",
-                            t.id !== activeId && "hidden",
-                          )}
-                        >
-                          <SemanticView
                             encoded={project.encoded}
-                            subPath={t.subPath}
-                            path={t.path}
-                            staged={t.staged}
-                            active={active && t.id === activeId}
-                            reveal={
-                              semanticReveal?.tabId === t.id
-                                ? semanticReveal
-                                : null
-                            }
-                            onRevealInDiff={handleRevealInDiff}
-                          />
-                        </div>
-                      ) : null,
-                    )}
-
-                    {/* PR tabs — each mounted, hidden when inactive so sub-tab and
-                    scroll state survive switching. */}
-                    {tabs.map((t) =>
-                      t.kind === "pr" && paneMounted(t.id) ? (
-                        <div
-                          key={t.id}
-                          className={cn(
-                            "absolute inset-0",
-                            t.id !== activeId && "hidden",
-                          )}
-                        >
-                          <PrView
-                            encoded={project.encoded}
-                            subPath={t.subPath}
-                            number={t.number}
-                            active={active && t.id === activeId}
+                            diff={getFileDiff(t.subPath, t.path)}
                             revealAnnotation={
                               commentReveal?.tabId === t.id
                                 ? commentReveal
                                 : null
                             }
+                            revealLine={
+                              diffLineReveal?.tabId === t.id
+                                ? diffLineReveal
+                                : null
+                            }
+                            onStageFile={handleStageFile}
+                            onUnstageFile={handleUnstageFile}
+                            onDiscardFile={handleDiscardFile}
+                            onChanged={refreshDiff}
+                            confirm={confirm}
                           />
-                        </div>
-                      ) : null,
-                    )}
+                        ) : null,
+                      )}
 
-                    {/* Chat tabs: each keeps a mounted MessageList (transcript scroll
+                      {/* File tabs */}
+                      {tabs.map((t) =>
+                        t.kind === "file" && paneMounted(t.id) ? (
+                          <FileTabPane
+                            key={t.id}
+                            tab={t}
+                            active={active && t.id === activeId}
+                            encoded={project.encoded}
+                            annotations={
+                              annotationsByProjectFile[t.path] ?? EMPTY_ANN
+                            }
+                            revealTarget={
+                              fileReveal && fileReveal.path === t.path
+                                ? fileReveal
+                                : null
+                            }
+                            revealAnnotation={
+                              commentReveal?.tabId === t.id
+                                ? commentReveal
+                                : null
+                            }
+                            onAddAnnotation={addProjectFileAnnotation}
+                            onUpdateAnnotation={updateProjectFileAnnotation}
+                            onRemoveAnnotation={removeProjectFileAnnotation}
+                          />
+                        ) : null,
+                      )}
+
+                      {/* Scratchpad — a per-worktree singleton tab. Kept mounted (like
+                    the others) so its undo history and cursor survive switching
+                    away and back. */}
+                      {tabs.map((t) =>
+                        t.kind === "scratch" && paneMounted(t.id) ? (
+                          <div
+                            key={t.id}
+                            className={cn(
+                              "absolute inset-0 min-h-0",
+                              t.id !== activeId && "hidden",
+                            )}
+                          >
+                            <ScratchEditor
+                              encoded={project.encoded}
+                              active={active && t.id === activeId}
+                            />
+                          </div>
+                        ) : null,
+                      )}
+
+                      {tabs.map((t) =>
+                        t.kind === "semantic" && paneMounted(t.id) ? (
+                          <div
+                            key={t.id}
+                            className={cn(
+                              "absolute inset-0 min-h-0",
+                              t.id !== activeId && "hidden",
+                            )}
+                          >
+                            <SemanticView
+                              encoded={project.encoded}
+                              subPath={t.subPath}
+                              path={t.path}
+                              staged={t.staged}
+                              active={active && t.id === activeId}
+                              reveal={
+                                semanticReveal?.tabId === t.id
+                                  ? semanticReveal
+                                  : null
+                              }
+                              onRevealInDiff={handleRevealInDiff}
+                            />
+                          </div>
+                        ) : null,
+                      )}
+
+                      {/* PR tabs — each mounted, hidden when inactive so sub-tab and
+                    scroll state survive switching. */}
+                      {tabs.map((t) =>
+                        t.kind === "pr" && paneMounted(t.id) ? (
+                          <div
+                            key={t.id}
+                            className={cn(
+                              "absolute inset-0",
+                              t.id !== activeId && "hidden",
+                            )}
+                          >
+                            <PrView
+                              encoded={project.encoded}
+                              subPath={t.subPath}
+                              number={t.number}
+                              active={active && t.id === activeId}
+                              revealAnnotation={
+                                commentReveal?.tabId === t.id
+                                  ? commentReveal
+                                  : null
+                              }
+                            />
+                          </div>
+                        ) : null,
+                      )}
+
+                      {/* Chat tabs: each keeps a mounted MessageList (transcript scroll
                     survives switching); the composer binds to the ACTIVE chat,
                     since you only type into one chat at a time. */}
-                    {showChats && (
-                      <div
-                        className={cn(
-                          "absolute inset-0 flex min-h-0 flex-col",
-                          activeTab?.kind !== "chat" && "hidden",
-                        )}
-                      >
-                        <div className="relative min-h-0 flex-1">
-                          {tabs.map((t) => {
-                            if (t.kind !== "chat" || !paneMounted(t.id))
-                              return null;
-                            // Active only when this workspace is the visible one AND
-                            // this is its active tab — so a hidden (keep-alive) chat
-                            // stops driving its terminal/working signals.
-                            const tabActive = active && t.id === activeId;
-                            // Active-only signals (working/terminalReady) are passed as
-                            // `false` to inactive panes, so a working-state flip on the
-                            // live chat re-renders only that one transcript — not all.
-                            return (
-                              <ChatTabPane
-                                key={t.id}
-                                tab={t}
-                                active={tabActive}
-                                encoded={project.encoded}
-                                transcript={transcripts.get(t.sessionId)}
-                                annotations={getChatAnnotations(
-                                  chatAnnotationsBySession,
-                                  t.sessionId,
-                                )}
-                                working={tabActive ? chatWorking : false}
-                                terminalReady={
-                                  tabActive ? chatTerminalReady : false
-                                }
-                                isNew={isNewSession(t.sessionId)}
-                                terminalView={terminalView}
-                                revealAnnotation={
-                                  commentReveal?.tabId === t.id
-                                    ? commentReveal
-                                    : null
-                                }
-                                onAddAnnotation={addChatAnnotation}
-                                onUpdateAnnotation={updateChatAnnotation}
-                                onRemoveAnnotation={removeChatAnnotation}
-                                onSendKeys={sendKeysToChat}
-                                onStartChat={startChatFor}
-                              />
-                            );
-                          })}
-                        </div>
-                        {!terminalView && comments.length > 0 && (
-                          <div className="shrink-0 px-3 pb-1.5">
-                            <div className="mx-auto w-full max-w-[820px]">
-                              <CommentChip
-                                comments={comments}
-                                message={composedMessage}
-                                onClear={handleClearComments}
-                                onOpen={handleOpenComment}
-                              />
-                            </div>
-                          </div>
-                        )}
-                        {!terminalView &&
-                          activeTab?.kind === "chat" &&
-                          selectedSessionId && (
-                            <ChatInput
-                              ref={chatInputRef}
-                              sessionId={selectedSessionId}
-                              projectEncoded={project.encoded}
-                              inactive={!chatTerminalReady}
-                              notReady={chatTerminalReady && !agentLive}
-                              onStart={connectChat}
-                              onSend={handleSendChat}
-                              blocked={awaitingSelection}
-                              onBlocked={() =>
-                                revealChatTerminal(selectedSessionId)
-                              }
-                              insert={notesInsert}
-                              onInsertApplied={retireNotesInsert}
-                              autoFocus={isNewSession(selectedSessionId)}
-                              commentsPending={totalComments > 0}
-                              canContinue={
-                                stalledOnApiError &&
-                                !chatWorking &&
-                                !continueInFlight
-                              }
-                              atSessionLimit={
-                                !!sessionLimitReset && !chatWorking
-                              }
-                              sessionLimitReset={
-                                sessionLimitReset?.text ?? null
-                              }
-                              continueStarting={continueStarting}
-                              onContinue={handleContinue}
-                            />
+                      {showChats && (
+                        <div
+                          className={cn(
+                            "absolute inset-0 flex min-h-0 flex-col",
+                            activeTab?.kind !== "chat" && "hidden",
                           )}
-                      </div>
-                    )}
-                    {/* The same chip on a diff/file tab, floating over the bottom of
+                        >
+                          <div className="relative min-h-0 flex-1">
+                            {tabs.map((t) => {
+                              if (t.kind !== "chat" || !paneMounted(t.id))
+                                return null;
+                              // Active only when this workspace is the visible one AND
+                              // this is its active tab — so a hidden (keep-alive) chat
+                              // stops driving its terminal/working signals.
+                              const tabActive = active && t.id === activeId;
+                              // Active-only signals (working/terminalReady) are passed as
+                              // `false` to inactive panes, so a working-state flip on the
+                              // live chat re-renders only that one transcript — not all.
+                              return (
+                                <ChatTabPane
+                                  key={t.id}
+                                  tab={t}
+                                  active={tabActive}
+                                  encoded={project.encoded}
+                                  transcript={transcripts.get(t.sessionId)}
+                                  annotations={getChatAnnotations(
+                                    chatAnnotationsBySession,
+                                    t.sessionId,
+                                  )}
+                                  working={tabActive ? chatWorking : false}
+                                  terminalReady={
+                                    tabActive ? chatTerminalReady : false
+                                  }
+                                  isNew={isNewSession(t.sessionId)}
+                                  terminalView={terminalView}
+                                  revealAnnotation={
+                                    commentReveal?.tabId === t.id
+                                      ? commentReveal
+                                      : null
+                                  }
+                                  onAddAnnotation={addChatAnnotation}
+                                  onUpdateAnnotation={updateChatAnnotation}
+                                  onRemoveAnnotation={removeChatAnnotation}
+                                  onSendKeys={sendKeysToChat}
+                                  onStartChat={startChatFor}
+                                />
+                              );
+                            })}
+                          </div>
+                          {!terminalView && comments.length > 0 && (
+                            <div className="shrink-0 px-3 pb-1.5">
+                              <div className="mx-auto w-full max-w-[820px]">
+                                <CommentChip
+                                  comments={comments}
+                                  message={composedMessage}
+                                  onClear={handleClearComments}
+                                  onOpen={handleOpenComment}
+                                />
+                              </div>
+                            </div>
+                          )}
+                          {!terminalView &&
+                            activeTab?.kind === "chat" &&
+                            selectedSessionId && (
+                              <ChatInput
+                                ref={chatInputRef}
+                                sessionId={selectedSessionId}
+                                projectEncoded={project.encoded}
+                                inactive={!chatTerminalReady}
+                                notReady={chatTerminalReady && !agentLive}
+                                onStart={connectChat}
+                                onSend={handleSendChat}
+                                blocked={awaitingSelection}
+                                onBlocked={() =>
+                                  revealChatTerminal(selectedSessionId)
+                                }
+                                insert={notesInsert}
+                                onInsertApplied={retireNotesInsert}
+                                autoFocus={isNewSession(selectedSessionId)}
+                                commentsPending={totalComments > 0}
+                                canContinue={
+                                  stalledOnApiError &&
+                                  !chatWorking &&
+                                  !continueInFlight
+                                }
+                                atSessionLimit={
+                                  !!sessionLimitReset && !chatWorking
+                                }
+                                sessionLimitReset={
+                                  sessionLimitReset?.text ?? null
+                                }
+                                continueStarting={continueStarting}
+                                onContinue={handleContinue}
+                              />
+                            )}
+                        </div>
+                      )}
+                      {/* The same chip on a diff/file tab, floating over the bottom of
                     the content: there's no chat in context to stage into, so it
                     only tallies and navigates. The margins around it stay
                     click-through so the code underneath is still selectable. */}
-                    {activeTab?.kind !== "chat" && (
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center px-3 pb-3">
-                        <div className="pointer-events-auto">
-                          <CommentChip
-                            comments={comments}
-                            message={composedMessage}
-                            onClear={handleClearComments}
-                            onOpen={handleOpenComment}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Resizable docked terminal (⌘J). Kept mounted once opened so
-                scrollback survives toggles; hidden (height 0) when closed. */}
-                {terminalMounted && !terminalView && (
-                  <div
-                    className={cn(
-                      "flex shrink-0 flex-col overflow-hidden border-t border-[var(--border)]",
-                      !terminalOpen && "hidden",
-                    )}
-                    style={{ height: terminalOpen ? terminalHeight : 0 }}
-                  >
-                    <div
-                      onPointerDown={startTerminalResize}
-                      className="h-1.5 shrink-0 cursor-row-resize transition-colors hover:bg-[var(--border-strong)]"
-                    />
-                    <div className="relative min-h-0 flex-1 overflow-hidden">
-                      {openedIds.map((tid) => {
-                        const termActive = tid === activeTerminalId;
-                        return (
-                          <div
-                            key={tid}
-                            className={cn(
-                              "absolute inset-0 overflow-hidden",
-                              !termActive && "hidden",
-                            )}
-                          >
-                            <TerminalPanel
-                              id={tid}
-                              encoded={project.encoded}
-                              label={
-                                tid.startsWith(chatPrefix)
-                                  ? "Claude"
-                                  : "Terminal"
-                              }
-                              // No initial command: a chat pane attaches to a pty
-                              // its engine already started (and already ran Claude
-                              // in). See main/agents/cli-engine.
-                              // Also gated on the workspace being visible so a
-                              // background (keep-alive) terminal buffers its pty
-                              // output instead of parsing it on the main thread.
-                              visible={active && terminalOpen && termActive}
-                              fitSignal={terminalHeight}
-                              onClose={() => setTerminalOpen(false)}
+                      {activeTab?.kind !== "chat" && (
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center px-3 pb-3">
+                          <div className="pointer-events-auto">
+                            <CommentChip
+                              comments={comments}
+                              message={composedMessage}
+                              onClear={handleClearComments}
+                              onOpen={handleOpenComment}
                             />
                           </div>
-                        );
-                      })}
+                        </div>
+                      )}
                     </div>
                   </div>
-                )}
+
+                  {/* Resizable docked terminal (⌘J). Kept mounted once opened so
+                scrollback survives toggles; hidden (height 0) when closed. */}
+                  {terminalMounted && !terminalView && (
+                    <div
+                      className={cn(
+                        "flex shrink-0 flex-col overflow-hidden border-t border-[var(--border)]",
+                        !terminalOpen && "hidden",
+                      )}
+                      style={{ height: terminalOpen ? terminalHeight : 0 }}
+                    >
+                      <div
+                        onPointerDown={startTerminalResize}
+                        className="h-1.5 shrink-0 cursor-row-resize transition-colors hover:bg-[var(--border-strong)]"
+                      />
+                      <div className="relative min-h-0 flex-1 overflow-hidden">
+                        {openedIds.map((tid) => {
+                          const termActive = tid === activeTerminalId;
+                          return (
+                            <div
+                              key={tid}
+                              className={cn(
+                                "absolute inset-0 overflow-hidden",
+                                !termActive && "hidden",
+                              )}
+                            >
+                              <TerminalPanel
+                                id={tid}
+                                encoded={project.encoded}
+                                label={
+                                  tid.startsWith(chatPrefix)
+                                    ? "Claude"
+                                    : "Terminal"
+                                }
+                                // No initial command: a chat pane attaches to a pty
+                                // its engine already started (and already ran Claude
+                                // in). See main/agents/cli-engine.
+                                // Also gated on the workspace being visible so a
+                                // background (keep-alive) terminal buffers its pty
+                                // output instead of parsing it on the main thread.
+                                visible={active && terminalOpen && termActive}
+                                fitSignal={terminalHeight}
+                                onClose={() => setTerminalOpen(false)}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
+              <MiddleSidebar
+                tab={tab}
+                onTabChange={setTab}
+                semanticEnabled={semanticEnabled}
+                onOpenSemantic={handleOpenSemantic}
+                showChats={showChats}
+                repos={repos}
+                repoGroups={repoGroups}
+                selectedFile={openKind === "diffs" ? selectedFile : null}
+                activeFilePath={activeFilePath}
+                onSelectFile={handleSelectFile}
+                onStageFile={handleStageFile}
+                onUnstageFile={handleUnstageFile}
+                onDiscardFile={handleDiscardFile}
+                onStageAll={handleStageAll}
+                onUnstageAll={handleUnstageAll}
+                onDiscardAll={handleDiscardAll}
+                onStashAll={handleStashAll}
+                syncTargets={syncTargets}
+                onPush={openPushDialog}
+                onCommit={handleCommit}
+                filesLoading={filesLoading}
+                diffAvailable={repos.length > 0}
+                diffsRefreshing={diffsRefreshing}
+                sessions={sessions}
+                selectedSession={openKind === "chat" ? selectedSessionId : null}
+                onSelectSession={handleSelectSession}
+                onSetSessionArchived={handleSetSessionArchived}
+                onRenameSession={handleRenameRequest}
+                onMoveSession={onMoveSession}
+                onNewChat={handleNewChat}
+                sessionsLoading={sessionsLoading}
+                projectFiles={projectFiles}
+                projectFilesLoading={projectFilesLoading}
+                selectedProjectFile={
+                  openKind === "files" ? selectedProjectFile : null
+                }
+                onSelectProjectFile={handleSelectProjectFile}
+                onOpenSearchResult={handleOpenSearchResult}
+                activePr={activePr}
+                onOpenPr={handleOpenPr}
+                repoName={prRepoName}
+                encoded={project.encoded}
+                terminals={sidebarTerminals}
+                activeTerminalId={activeSidebarTerminalId}
+                onNewTerminal={newShell}
+                onSelectTerminal={selectShell}
+                onCloseTerminal={closeShell}
+                terminalRevealTick={revealTick}
+                runEntries={runEntries}
+                buildEntries={buildEntries}
+                scriptEntries={scriptEntries}
+                onOpenCommandSettings={setCommandSettings}
+                onOpenScratch={openScratch}
+                notesSessionId={notesSessionId}
+                notesReveal={notesReveal}
+                onInsertNotesToChat={
+                  notesSessionId ? handleInsertNotesToChat : undefined
+                }
+              />
             </div>
-            <MiddleSidebar
-              tab={tab}
-              onTabChange={setTab}
-              semanticEnabled={semanticEnabled}
-              onOpenSemantic={handleOpenSemantic}
-              showChats={showChats}
-              repos={repos}
-              repoGroups={repoGroups}
-              selectedFile={openKind === "diffs" ? selectedFile : null}
-              activeFilePath={activeFilePath}
-              onSelectFile={handleSelectFile}
-              onStageFile={handleStageFile}
-              onUnstageFile={handleUnstageFile}
-              onDiscardFile={handleDiscardFile}
-              onStageAll={handleStageAll}
-              onUnstageAll={handleUnstageAll}
-              onDiscardAll={handleDiscardAll}
-              onStashAll={handleStashAll}
-              syncTargets={syncTargets}
-              onPush={openPushDialog}
-              onCommit={handleCommit}
-              filesLoading={filesLoading}
-              diffAvailable={repos.length > 0}
-              diffsRefreshing={diffsRefreshing}
-              sessions={sessions}
-              selectedSession={openKind === "chat" ? selectedSessionId : null}
-              onSelectSession={handleSelectSession}
-              onSetSessionArchived={handleSetSessionArchived}
-              onRenameSession={handleRenameRequest}
-              onMoveSession={onMoveSession}
-              onNewChat={handleNewChat}
-              sessionsLoading={sessionsLoading}
-              projectFiles={projectFiles}
-              projectFilesLoading={projectFilesLoading}
-              selectedProjectFile={
-                openKind === "files" ? selectedProjectFile : null
-              }
-              onSelectProjectFile={handleSelectProjectFile}
-              onOpenSearchResult={handleOpenSearchResult}
-              activePr={activePr}
-              onOpenPr={handleOpenPr}
-              repoName={prRepoName}
-              encoded={project.encoded}
-              terminals={sidebarTerminals}
-              activeTerminalId={activeSidebarTerminalId}
-              onNewTerminal={newShell}
-              onSelectTerminal={selectShell}
-              onCloseTerminal={closeShell}
-              terminalRevealTick={revealTick}
-              runEntries={runEntries}
-              buildEntries={buildEntries}
-              scriptEntries={scriptEntries}
-              onOpenCommandSettings={setCommandSettings}
-              onOpenScratch={openScratch}
-              notesSessionId={notesSessionId}
-              notesReveal={notesReveal}
-              onInsertNotesToChat={
-                notesSessionId ? handleInsertNotesToChat : undefined
-              }
-            />
-          </div>
-        </SidebarProvider>
-      </CommentInputProvider>
-    </SendToTerminalProvider>
+          </SidebarProvider>
+        </CommentInputProvider>
+      </SendToTerminalProvider>
+    </FileRefHostContext.Provider>
   );
 }
 

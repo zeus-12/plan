@@ -37,6 +37,7 @@ import type {
   CreateWorktreeInput,
   DiscoveredRepo,
   ExternalApp,
+  FileRefLocation,
   FileContents,
   FileImageDiff,
   FileView,
@@ -247,6 +248,12 @@ export interface IpcInvokeContract {
   "files:path": {
     args: [encoded: string, relPath: string];
     result: string | null;
+  };
+  /** The first candidate that names an existing file, optionally suffixed
+   *  `:line` or `:line:col`. Null when none does. */
+  "files:locateRef": {
+    args: [encoded: string, candidates: string[]];
+    result: FileRefLocation | null;
   };
   /** Head of a file the agent sent, by absolute path — bounded at the read,
    *  so hovering a row never loads a large file. Null when it can't be read. */
@@ -482,7 +489,7 @@ export interface IpcInvokeContract {
   /** Launch an absolute path. Only for files the transcript already names —
    *  a sent file lives outside every workspace, so nothing can resolve it. */
   "apps:openPath": {
-    args: [appId: string, path: string];
+    args: [appId: string, path: string, line?: number | null];
     result: { ok: boolean; error?: string };
   };
 
@@ -574,6 +581,7 @@ export const API_INVOKE = {
   readProjectFile: "files:read",
   readSentFile: "files:readSent",
   projectFilePath: "files:path",
+  locateFileRef: "files:locateRef",
   searchProjectFiles: "files:search",
   listSkills: "skills:list",
   readClaudeConfig: "claudeConfig:read",

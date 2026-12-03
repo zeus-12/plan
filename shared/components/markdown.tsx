@@ -1,6 +1,8 @@
 import {
+  createContext,
   isValidElement,
   memo,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -486,6 +488,46 @@ export const Markdown = memo(function Markdown({
 
 type Props<T extends ElementType> = ComponentPropsWithoutRef<T>;
 
+/**
+ * Lets a host take over images and links it knows how to serve, such as local
+ * files Claude names by absolute path. Returning undefined keeps the default.
+ * Anything a host adds beyond the link text must carry `data-anno-skip` and
+ * `data-find-skip`, or it shifts offsets computed over the rendered text.
+ */
+export interface MarkdownHost {
+  renderImage: (src: string, alt: string) => ReactNode | undefined;
+  renderLink: (href: string, children: ReactNode) => ReactNode | undefined;
+}
+
+export const MarkdownHostContext = createContext<MarkdownHost | null>(null);
+
+function Image({ src, alt, ...p }: Props<"img">) {
+  const host = useContext(MarkdownHostContext);
+  const hosted =
+    typeof src === "string" ? host?.renderImage(src, alt ?? "") : undefined;
+  return hosted === undefined ? <img src={src} alt={alt} {...p} /> : hosted;
+}
+
+function Link({ className, href, children, ...p }: Props<"a">) {
+  const host = useContext(MarkdownHostContext);
+  const hosted = href ? host?.renderLink(href, children) : undefined;
+  if (hosted !== undefined) return hosted;
+  return (
+    <a
+      className={cn(
+        "text-[var(--accent)] underline underline-offset-2",
+        className,
+      )}
+      href={href}
+      target="_blank"
+      rel="noreferrer noopener"
+      {...p}
+    >
+      {children}
+    </a>
+  );
+}
+
 const COMPONENTS = {
   p: ({ className, ...p }: Props<"p">) => (
     <p className={cn("my-3 first:mt-0 last:mb-0", className)} {...p} />
@@ -535,17 +577,8 @@ const COMPONENTS = {
   li: ({ className, ...p }: Props<"li">) => (
     <li className={cn("[&>ul]:my-1 [&>ol]:my-1", className)} {...p} />
   ),
-  a: ({ className, ...p }: Props<"a">) => (
-    <a
-      className={cn(
-        "text-[var(--accent)] underline underline-offset-2",
-        className,
-      )}
-      target="_blank"
-      rel="noreferrer noopener"
-      {...p}
-    />
-  ),
+  a: Link,
+  img: Image,
   strong: ({ className, ...p }: Props<"strong">) => (
     <strong
       className={cn("font-semibold text-[var(--text)]", className)}

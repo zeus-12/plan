@@ -710,9 +710,9 @@ export interface NotesData {
 /**
  * What kind of target an "Open in…" app expects: a terminal takes a working
  * directory (never a file), a file manager reveals rather than opens, an
- * editor takes the path as given.
+ * editor takes the path as given, a viewer takes only a file.
  */
-export type ExternalAppKind = "editor" | "terminal" | "file-manager";
+export type ExternalAppKind = "editor" | "terminal" | "file-manager" | "viewer";
 
 /** An app confirmed installed, offered in the "Open in…" menu. */
 export interface ExternalApp {
@@ -722,6 +722,17 @@ export interface ExternalApp {
   /** file:// URL of the bundle's real icon; null when it couldn't be read. */
   icon: string | null;
 }
+
+/**
+ * A file path Claude wrote in its reply, checked against the disk. `project`
+ * lies inside the workspace (so the file viewer can open it); `outside` exists
+ * but belongs to no workspace path the viewer can address.
+ */
+export type FileRefLocation = {
+  absPath: string;
+  line: number | null;
+  col: number | null;
+} & ({ kind: "project"; relPath: string } | { kind: "outside" });
 
 /** One project file read for the viewer. */
 export interface ProjectFile {
