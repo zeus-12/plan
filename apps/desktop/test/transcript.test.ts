@@ -239,3 +239,123 @@ describe("parseSessionJsonl stop reasons", () => {
     ]);
   });
 });
+
+describe("parseSessionJsonl mid-turn messages", () => {
+  const raw = [
+    {
+      type: "user",
+      uuid: "u0",
+      parentUuid: null,
+      timestamp: ts(0),
+      promptSource: "typed",
+      message: { content: "fix it" },
+    },
+    {
+      type: "assistant",
+      uuid: "a1",
+      parentUuid: "u0",
+      timestamp: ts(1),
+      message: {
+        content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }],
+      },
+    },
+    {
+      type: "user",
+      uuid: "r2",
+      parentUuid: "a1",
+      timestamp: ts(2),
+      message: {
+        content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }],
+      },
+    },
+    {
+      type: "attachment",
+      uuid: "q3",
+      parentUuid: "r2",
+      timestamp: ts(3),
+      attachment: {
+        type: "queued_command",
+        prompt: "btw files dont show up",
+        commandMode: "prompt",
+        origin: { kind: "human" },
+        humanTurn: true,
+      },
+    },
+    {
+      type: "attachment",
+      uuid: "q4",
+      parentUuid: "q3",
+      timestamp: ts(4),
+      attachment: {
+        type: "queued_command",
+        prompt: [
+          { type: "text", text: "[Image #2] and this" },
+          {
+            type: "image",
+            source: { type: "base64", media_type: "image/png", data: "AAAA" },
+          },
+        ],
+        commandMode: "prompt",
+        origin: { kind: "human" },
+        humanTurn: true,
+      },
+    },
+    {
+      type: "attachment",
+      uuid: "q5",
+      parentUuid: "q4",
+      timestamp: ts(5),
+      attachment: {
+        type: "queued_command",
+        prompt:
+          "<task-notification>\n<status>completed</status>\n</task-notification>",
+        commandMode: "task-notification",
+        origin: { kind: "task-notification" },
+      },
+    },
+    {
+      type: "attachment",
+      uuid: "q6",
+      parentUuid: "q5",
+      timestamp: ts(6),
+      attachment: {
+        type: "queued_command",
+        prompt: "peer note",
+        commandMode: "prompt",
+        origin: { kind: "peer" },
+        isMeta: true,
+      },
+    },
+    {
+      type: "assistant",
+      uuid: "a7",
+      parentUuid: "q6",
+      timestamp: ts(7),
+      message: { content: [{ type: "text", text: "on it" }] },
+    },
+  ]
+    .map((l) => JSON.stringify(l))
+    .join("\n");
+
+  it("shows a message the human sent while Claude was working, in order, as theirs", () => {
+    const { messages, meta } = parseSessionJsonl(raw, "/tmp/s.jsonl");
+    expect(messages.map((m) => m.uuid)).toEqual([
+      "u0",
+      "a1",
+      "r2",
+      "q3",
+      "q4",
+      "a7",
+    ]);
+    const [q3, q4] = [messages[3], messages[4]];
+    expect(q3).toMatchObject({
+      role: "user",
+      timestamp: ts(3),
+      parts: [{ kind: "text", text: "btw files dont show up" }],
+    });
+    expect(q3.promptSource).toBeUndefined();
+    expect(q4.parts).toEqual([{ kind: "text", text: "[Image #2] and this" }]);
+    expect(messages[5].parentMessageUuid).toBe("q4");
+    expect(meta.messageCount).toBe(6);
+  });
+});

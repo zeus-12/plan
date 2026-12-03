@@ -162,6 +162,18 @@ function applyMetaFields(fields: MetaFields, obj: RawLine): void {
   }
 }
 
+// What the human types while Claude is mid-turn is recorded only as this
+// attachment; no `user` line ever carries it.
+function midTurnHumanPrompt(obj: RawLine): unknown {
+  if (obj.type !== "attachment") return undefined;
+  const a = obj.attachment as
+    | { type?: unknown; origin?: { kind?: unknown }; prompt?: unknown }
+    | undefined;
+  return a?.type === "queued_command" && a.origin?.kind === "human"
+    ? a.prompt
+    : undefined;
+}
+
 /** Parse one message line's renderable parts, or null for non-message /
  *  no-renderable-parts lines (which don't count toward the transcript). */
 function parseMessageLine(
@@ -169,13 +181,20 @@ function parseMessageLine(
   parentMessageUuid: string | null,
   hash = true,
 ): ConversationMessage | null {
-  if (obj.type !== "user" && obj.type !== "assistant") return null;
+  const midTurnPrompt = midTurnHumanPrompt(obj);
+  if (
+    obj.type !== "user" &&
+    obj.type !== "assistant" &&
+    midTurnPrompt === undefined
+  )
+    return null;
+  const role = obj.type === "assistant" ? "assistant" : "user";
   const message = (
     obj as { message?: { content?: unknown; stop_reason?: unknown } }
   ).message;
-  const content = message?.content;
+  const content = midTurnPrompt ?? message?.content;
   const parts =
-    obj.type === "assistant"
+    role === "assistant"
       ? parseAssistantParts(content)
       : parseUserParts(content, hash);
   if (parts.length === 0) return null;
@@ -203,7 +222,7 @@ function parseMessageLine(
     uuid: typeof obj.uuid === "string" ? obj.uuid : "",
     parentUuid: typeof obj.parentUuid === "string" ? obj.parentUuid : null,
     parentMessageUuid,
-    role: obj.type,
+    role,
     timestamp: typeof obj.timestamp === "string" ? obj.timestamp : "",
     parts,
     ...(obj.isMeta === true ? { isMeta: true } : {}),

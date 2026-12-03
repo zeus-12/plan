@@ -42,15 +42,18 @@ import {
 } from "./chat-scroll-store";
 import {
   abortedPromptUuids,
+  bashJoins,
   classifyMessage,
   imageOnlyPaths,
   interruptionKind,
+  isBashMessage,
   isImageOnlyMessage,
   isRealUserTurn,
   parseBashBlock,
   parseLocalCommandOutput,
   parseTaskNotifications,
   unwrapPastedContent,
+  type BashJoin,
   type MessageCategory,
   type TaskNotification,
 } from "./message-kind";
@@ -442,7 +445,13 @@ function CollapsibleUserMessage({
  * Copies text to the clipboard, flipping to a check only once the write
  * actually resolves — never on click alone.
  */
-function CopyButton({ getText }: { getText: () => string }) {
+function CopyButton({
+  getText,
+  label = "Copy message",
+}: {
+  getText: () => string;
+  label?: string;
+}) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -467,7 +476,7 @@ function CopyButton({ getText }: { getText: () => string }) {
   return (
     <button
       onClick={onCopy}
-      aria-label={copied ? "Copied" : "Copy message"}
+      aria-label={copied ? "Copied" : label}
       className="text-[var(--text-tertiary)] transition-colors hover:text-[var(--text-secondary)]"
     >
       {copied ? <Check size={13} /> : <Copy size={13} />}
@@ -1151,38 +1160,97 @@ function LocalCommandOutputBlock({
   );
 }
 
+const BASH_OUTPUT_MAX_LINES = 12;
+const BASH_OUTPUT_FADE =
+  "linear-gradient(to bottom, #000 calc(100% - 48px), transparent)";
+
 function BashBlock({
   input,
   stdout,
   stderr,
+  join,
+  findOpen,
 }: {
   input: string | null;
   stdout: string | null;
   stderr: string | null;
+  join?: BashJoin;
+  findOpen: boolean;
 }) {
+  const [userExpanded, setExpanded] = useState(false);
+  const command = input?.trim() ?? null;
   const out = stdout?.replace(/\n+$/, "") ?? "";
   const err = stderr?.replace(/\n+$/, "") ?? "";
+  const hasOutput = out !== "" || err !== "";
+  const lineCount =
+    (out === "" ? 0 : out.split("\n").length) +
+    (err === "" ? 0 : err.split("\n").length);
+  const clamped =
+    lineCount > BASH_OUTPUT_MAX_LINES && !userExpanded && !findOpen;
+  if (command === null && !hasOutput) return null;
   return (
-    <div className="select-text font-[family-name:var(--font-mono)] text-[12px] leading-relaxed [cursor:text]">
-      {input !== null && (
-        <div className="flex gap-2">
-          <span className="shrink-0 select-none text-[var(--text-tertiary)]">
-            $
+    <div
+      className={cn(
+        "w-full overflow-hidden border border-[var(--border-strong)] font-[family-name:var(--font-mono)] text-[12px] leading-relaxed",
+        join === "below" ? "rounded-t-[10px] border-b-0" : "rounded-b-[10px]",
+        join !== "above" && "rounded-t-[10px]",
+      )}
+    >
+      {command !== null && (
+        <div className="group/bash flex items-start gap-2.5 bg-[var(--bg-surface)] px-3 py-2">
+          <span className="shrink-0 select-none text-[var(--accent)]">!</span>
+          <span className="min-w-0 flex-1 select-text whitespace-pre-wrap break-all text-[var(--text)] [cursor:text]">
+            {command}
           </span>
-          <span className="min-w-0 whitespace-pre-wrap break-all text-[var(--text)]">
-            {input}
+          <span
+            data-find-skip=""
+            data-anno-skip=""
+            className="mt-[3px] flex shrink-0 opacity-0 transition-opacity duration-150 group-hover/bash:opacity-100 focus-within:opacity-100"
+          >
+            <CopyButton getText={() => command} label="Copy command" />
           </span>
         </div>
       )}
-      {out !== "" && (
-        <pre className="whitespace-pre-wrap break-all text-[var(--text-secondary)]">
-          {out}
-        </pre>
-      )}
-      {err !== "" && (
-        <pre className="whitespace-pre-wrap break-all text-[var(--removed-text,#f87171)]">
-          {err}
-        </pre>
+      {hasOutput && (
+        <div
+          className={cn(
+            command !== null && "border-t border-[var(--border-strong)]",
+          )}
+        >
+          <div
+            className="select-text overflow-hidden px-3 py-2 [cursor:text]"
+            style={
+              clamped
+                ? {
+                    maxHeight: `calc(${BASH_OUTPUT_MAX_LINES} * 1.625em + 1rem)`,
+                    WebkitMaskImage: BASH_OUTPUT_FADE,
+                    maskImage: BASH_OUTPUT_FADE,
+                  }
+                : undefined
+            }
+          >
+            {out !== "" && (
+              <pre className="whitespace-pre-wrap break-all text-[var(--text-secondary)]">
+                {out}
+              </pre>
+            )}
+            {err !== "" && (
+              <pre className="whitespace-pre-wrap break-all text-[var(--removed-text,#f87171)]">
+                {err}
+              </pre>
+            )}
+          </div>
+          {clamped && (
+            <button
+              data-find-skip=""
+              data-anno-skip=""
+              onClick={toggleUnlessSelecting(() => setExpanded(true))}
+              className="block w-full border-t border-[var(--border)] px-3 py-1.5 text-left font-[family-name:var(--font-sans)] text-[12px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text)]"
+            >
+              Show all {lineCount} lines
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -1205,6 +1273,10 @@ interface MessagePartViewProps {
   encoded: string;
   /** A plan revision shows its text, not its diff, so find can match in it. */
   planShowsBody?: boolean;
+  /** Which side of a "!" command/output pair this part's card joins. */
+  bashJoin?: BashJoin;
+  /** Clamped output opens while find is up, so every match is on screen. */
+  findOpen?: boolean;
 }
 
 /** The rendered content of one part (the kind switch). The selectable host,
@@ -1220,6 +1292,8 @@ export function renderPartContent({
   planVersionIndex,
   encoded,
   planShowsBody = false,
+  bashJoin,
+  findOpen = false,
 }: MessagePartViewProps): React.ReactNode {
   switch (part.kind) {
     case "text": {
@@ -1249,6 +1323,8 @@ export function renderPartContent({
             input={bash.input}
             stdout={bash.stdout}
             stderr={bash.stderr}
+            join={bashJoin}
+            findOpen={findOpen}
           />
         );
       }
@@ -1486,6 +1562,8 @@ const PartView = memo(
     prev.planVersionIndex === next.planVersionIndex &&
     prev.encoded === next.encoded &&
     prev.planShowsBody === next.planShowsBody &&
+    prev.bashJoin === next.bashJoin &&
+    prev.findOpen === next.findOpen &&
     samePartCover(prev.pendingCover, next.pendingCover) &&
     sameResult(prev.result, next.result),
 );
@@ -1597,6 +1675,7 @@ export const MessageList = memo(function MessageList({
   // that closes a reply. Same anchor as the reply meta row, so a turn ends with
   // its prose, then what it changed, then the time.
   const turnFilesByRow = useMemo(() => turnFileChangesByRow(items), [items]);
+  const bashJoinByUuid = useMemo(() => bashJoins(items), [items]);
 
   const plan = useMemo(() => planModel(deferredMessages), [deferredMessages]);
   const { planVersions, planVersionByPart, hiddenParts } = plan;
@@ -2634,6 +2713,8 @@ export const MessageList = memo(function MessageList({
                   // turns read as terminal output, so they go left/full-width too.
                   const isUser = isRealUserTurn(m);
                   const aborted = isUser && abortedPrompts.has(m.uuid);
+                  const isBash = isBashMessage(m);
+                  const bashJoin = bashJoinByUuid.get(m.uuid);
                   return (
                     <div
                       key={m.uuid || idx}
@@ -2642,7 +2723,12 @@ export const MessageList = memo(function MessageList({
                       className={cn(
                         // scroll-mt keeps a jumped-to message off the very top edge.
                         "group flex w-full justify-center px-4 scroll-mt-3",
-                        showHeader ? "pt-4 pb-2" : "pt-1 pb-2",
+                        bashJoin === "above"
+                          ? "pt-0"
+                          : showHeader
+                            ? "pt-4"
+                            : "pt-1",
+                        bashJoin === "below" ? "pb-0" : "pb-2",
                         // The whole band selects, so a drag from the gutter still
                         // anchors to the prose instead of the unselectable scroller.
                         !isUser && "select-text",
@@ -2703,6 +2789,8 @@ export const MessageList = memo(function MessageList({
                                 planShowsBody={
                                   planVersionIndex >= 0 && find.open
                                 }
+                                bashJoin={bashJoin}
+                                findOpen={isBash ? find.open : false}
                               />
                             );
                           });

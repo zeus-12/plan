@@ -38,7 +38,19 @@ export function unwrapPastedContent(text: string): string {
  *   <bash-input>cmd</bash-input>                                  the command
  *   <bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>      its output
  * Detect those so we can render a terminal block instead of leaking raw tags.
+ * The output is entity-escaped; decode it exactly as Claude Code's TUI does.
  */
+const BASH_OUTPUT_ENTITY_RE = /&(?:amp|lt|gt);/g;
+const BASH_OUTPUT_ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+};
+
+function decodeBashOutput(text: string): string {
+  return text.replace(BASH_OUTPUT_ENTITY_RE, (e) => BASH_OUTPUT_ENTITIES[e]);
+}
+
 export function parseBashBlock(text: string): {
   input: string | null;
   stdout: string | null;
@@ -54,7 +66,11 @@ export function parseBashBlock(text: string): {
   const stdout = grab("stdout");
   const stderr = grab("stderr");
   if (input === null && stdout === null && stderr === null) return null;
-  return { input, stdout, stderr };
+  return {
+    input,
+    stdout: stdout === null ? null : decodeBashOutput(stdout),
+    stderr: stderr === null ? null : decodeBashOutput(stderr),
+  };
 }
 
 // CSI (colors/styles) and OSC (titles/links) escape sequences.
@@ -168,6 +184,36 @@ export function isBashMessage(m: ConversationMessage): boolean {
     m.parts.length > 0 &&
     m.parts.every((p) => p.kind === "text" && parseBashBlock(p.text) !== null)
   );
+}
+
+export type BashJoin = "below" | "above";
+
+function bashOnly(m: ConversationMessage) {
+  if (m.parts.length !== 1 || m.parts[0].kind !== "text") return null;
+  return parseBashBlock(m.parts[0].text);
+}
+
+/**
+ * A "!" command and its output are written as two lines, the output's
+ * `parentUuid` naming the command. Pairs found that way draw as one card.
+ */
+export function bashJoins(
+  messages: ConversationMessage[],
+): Map<string, BashJoin> {
+  const joins = new Map<string, BashJoin>();
+  for (let i = 0; i + 1 < messages.length; i++) {
+    const cmd = messages[i];
+    const out = messages[i + 1];
+    if (!cmd.uuid || out.parentUuid !== cmd.uuid) continue;
+    const a = bashOnly(cmd);
+    const b = bashOnly(out);
+    if (!a || a.input === null || a.stdout !== null || a.stderr !== null)
+      continue;
+    if (!b || b.input !== null) continue;
+    joins.set(cmd.uuid, "below");
+    joins.set(out.uuid, "above");
+  }
+  return joins;
 }
 
 /**

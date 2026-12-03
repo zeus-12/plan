@@ -151,7 +151,7 @@ function textSegments(
   }
   const bash = parseBashBlock(text);
   if (bash) {
-    if (bash.input !== null) out.push("$", bash.input);
+    if (bash.input !== null) out.push("!", bash.input.trim());
     out.push(bash.stdout?.replace(/\n+$/, "") ?? "");
     out.push(bash.stderr?.replace(/\n+$/, "") ?? "");
     return out;
