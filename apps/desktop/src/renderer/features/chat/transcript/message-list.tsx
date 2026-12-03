@@ -29,7 +29,11 @@ import { CommentPopover } from "@plan/shared/components/comment-popover";
 import { TextShimmer } from "@plan/shared/components/ui/text-shimmer";
 
 import { FindWidget } from "@plan/shared/components/find-widget";
-import { Markdown } from "@plan/shared/components/markdown";
+import {
+  Markdown,
+  MarkdownHostContext,
+} from "@plan/shared/components/markdown";
+import { useLocalFilesMarkdownHost } from "./local-file-refs";
 import {
   chatScrollKey,
   getChatScroll,
@@ -2497,6 +2501,7 @@ export const MessageList = memo(function MessageList({
   for (let i = 0; i < mountStart; i++)
     if (!isFoldedAway(i)) spacerHeight += rowWindow.heightOf(i);
   const mountedItems = mountStart > 0 ? items.slice(mountStart) : items;
+  const markdownHost = useLocalFilesMarkdownHost();
 
   if (items.length === 0) {
     return (
@@ -2508,396 +2513,402 @@ export const MessageList = memo(function MessageList({
 
   return (
     <SessionCwdContext.Provider value={cwd}>
-      <ToolOutputContext.Provider value={readToolOutput}>
-        <div className="relative h-full">
-          {/* Clear of the message rail (28px wide, 12px inset) so neither the
+      <MarkdownHostContext.Provider value={markdownHost}>
+        <ToolOutputContext.Provider value={readToolOutput}>
+          <div className="relative h-full">
+            {/* Clear of the message rail (28px wide, 12px inset) so neither the
             rail nor the widget has to move when find opens. */}
-          <FindWidget
-            find={find}
-            revealTrigger={findReveal}
-            rightPx={48}
-            status={
-              indexProgress !== null
-                ? `Indexing ${Math.min(99, Math.round(indexProgress * 100))}%`
-                : undefined
-            }
-            warning={
-              liveIndex && liveIndex.failed > 0
-                ? `${liveIndex.failed} ${liveIndex.failed === 1 ? "message" : "messages"} couldn't be indexed, so results may be incomplete`
-                : undefined
-            }
-          />
-          {items.length > 0 && (
-            <MessageRail
-              messages={items}
-              abortedUuids={abortedPrompts}
-              scrollRef={parentRef}
-              mountStart={mountStart}
-              onJump={rowWindow.scrollToRow}
+            <FindWidget
+              find={find}
+              revealTrigger={findReveal}
+              rightPx={48}
+              status={
+                indexProgress !== null
+                  ? `Indexing ${Math.min(99, Math.round(indexProgress * 100))}%`
+                  : undefined
+              }
+              warning={
+                liveIndex && liveIndex.failed > 0
+                  ? `${liveIndex.failed} ${liveIndex.failed === 1 ? "message" : "messages"} couldn't be indexed, so results may be incomplete`
+                  : undefined
+              }
             />
-          )}
-          <div
-            ref={parentRef}
-            data-tight-selection
-            // overflow-anchor:none — useRowWindow absorbs height changes above the
-            // reader itself; Blink correcting the same shift again doubles it.
-            className="chat-transcript h-full overflow-auto pt-3 pb-6 [overflow-anchor:none]"
-          >
-            {/* Reading column (ChatGPT-style): each row centers itself and caps
+            {items.length > 0 && (
+              <MessageRail
+                messages={items}
+                abortedUuids={abortedPrompts}
+                scrollRef={parentRef}
+                mountStart={mountStart}
+                onJump={rowWindow.scrollToRow}
+              />
+            )}
+            <div
+              ref={parentRef}
+              data-tight-selection
+              // overflow-anchor:none — useRowWindow absorbs height changes above the
+              // reader itself; Blink correcting the same shift again doubles it.
+              className="chat-transcript h-full overflow-auto pt-3 pb-6 [overflow-anchor:none]"
+            >
+              {/* Reading column (ChatGPT-style): each row centers itself and caps
             its width for readability while the scrollbar stays at the pane edge.
             The cap is per-row (not on this wrapper) so a plan card showing a diff
             can opt out and run full-width, like the diff/file tabs do. */}
-            <div ref={contentRef} className="w-full">
-              {mountStart > 0 && (
-                <div aria-hidden style={{ height: `${spacerHeight}px` }} />
-              )}
-              {mountedItems.map((m, mountedIdx) => {
-                const idx = mountStart + mountedIdx;
-                const runIndex = toolRuns.runOfRow[idx];
-                const run = runIndex >= 0 ? toolRuns.runs[runIndex] : null;
-                const runOpen = runIsOpen(run);
-                const runCapped =
-                  !!run && !find.open && !fullRunKeys.has(run.key);
-                // A folded row holds no space, so it must not consult the row
-                // window: a reserved height is for a row that will render.
-                if (isFoldedAway(idx)) {
-                  return (
-                    <div
-                      key={m.uuid || idx}
-                      data-msg-row={m.uuid}
-                      data-row={idx}
-                    />
+              <div ref={contentRef} className="w-full">
+                {mountStart > 0 && (
+                  <div aria-hidden style={{ height: `${spacerHeight}px` }} />
+                )}
+                {mountedItems.map((m, mountedIdx) => {
+                  const idx = mountStart + mountedIdx;
+                  const runIndex = toolRuns.runOfRow[idx];
+                  const run = runIndex >= 0 ? toolRuns.runs[runIndex] : null;
+                  const runOpen = runIsOpen(run);
+                  const runCapped =
+                    !!run && !find.open && !fullRunKeys.has(run.key);
+                  // A folded row holds no space, so it must not consult the row
+                  // window: a reserved height is for a row that will render.
+                  if (isFoldedAway(idx)) {
+                    return (
+                      <div
+                        key={m.uuid || idx}
+                        data-msg-row={m.uuid}
+                        data-row={idx}
+                      />
+                    );
+                  }
+                  // Rows far from the viewport render nothing and just hold their
+                  // place. Building every row's content up front is what froze the
+                  // click that opens a chat, so nothing above this line may do
+                  // per-row work.
+                  if (!rowWindow.shows(idx)) {
+                    return (
+                      <div
+                        key={m.uuid || idx}
+                        data-msg-row={m.uuid}
+                        data-row={idx}
+                        style={rowWindow.reserve(idx)}
+                      />
+                    );
+                  }
+                  const partMap = annotationsByMessage.get(m.uuid);
+                  const showHeader = showHeaderForRow[idx];
+                  // Folded and open share one row chrome. A run usually opens a
+                  // turn, which carries the turn's top gap — spelling that padding
+                  // differently per state moved the summary line under the cursor
+                  // that had just clicked it.
+                  if (run && !runOpen) {
+                    return (
+                      <div
+                        key={m.uuid || idx}
+                        data-msg-row={m.uuid}
+                        data-row={idx}
+                        className={cn(
+                          "group flex w-full justify-center px-4 scroll-mt-3",
+                          showHeader ? "pt-4 pb-2" : "pt-1 pb-2",
+                        )}
+                      >
+                        <div className="flex w-full max-w-[820px] justify-start">
+                          <ToolRunHeader
+                            label={
+                              run === liveRun
+                                ? (liveLabel ?? run.label)
+                                : run.label
+                            }
+                            open={false}
+                            live={run === liveRun}
+                            onToggle={() => toggleRun(run.key)}
+                          />
+                        </div>
+                      </div>
+                    );
+                  }
+                  // A plan card that has a prior version opens on its diff; let that
+                  // row break out of the reading-width cap so the diff isn't boxed
+                  // into the narrow column. First-version plans (body only) stay
+                  // capped like normal messages.
+                  const rowFullWidth = m.parts.some(
+                    (_p, i) =>
+                      (planVersionByPart.get(`${m.uuid}:${i}`) ?? -1) >= 1,
                   );
-                }
-                // Rows far from the viewport render nothing and just hold their
-                // place. Building every row's content up front is what froze the
-                // click that opens a chat, so nothing above this line may do
-                // per-row work.
-                if (!rowWindow.shows(idx)) {
-                  return (
-                    <div
-                      key={m.uuid || idx}
-                      data-msg-row={m.uuid}
-                      data-row={idx}
-                      style={rowWindow.reserve(idx)}
-                    />
-                  );
-                }
-                const partMap = annotationsByMessage.get(m.uuid);
-                const showHeader = showHeaderForRow[idx];
-                // Folded and open share one row chrome. A run usually opens a
-                // turn, which carries the turn's top gap — spelling that padding
-                // differently per state moved the summary line under the cursor
-                // that had just clicked it.
-                if (run && !runOpen) {
+                  // iMessage-style: user turns are a right-aligned bubble capped in
+                  // width; assistant turns run full-width with no bubble. Bash-mode
+                  // turns read as terminal output, so they go left/full-width too.
+                  const isUser = isRealUserTurn(m);
+                  const aborted = isUser && abortedPrompts.has(m.uuid);
                   return (
                     <div
                       key={m.uuid || idx}
                       data-msg-row={m.uuid}
                       data-row={idx}
                       className={cn(
+                        // scroll-mt keeps a jumped-to message off the very top edge.
                         "group flex w-full justify-center px-4 scroll-mt-3",
                         showHeader ? "pt-4 pb-2" : "pt-1 pb-2",
+                        // The whole band selects, so a drag from the gutter still
+                        // anchors to the prose instead of the unselectable scroller.
+                        !isUser && "select-text",
                       )}
                     >
-                      <div className="flex w-full max-w-[820px] justify-start">
-                        <ToolRunHeader
-                          label={
-                            run === liveRun
-                              ? (liveLabel ?? run.label)
-                              : run.label
+                      <div
+                        className={cn(
+                          "flex w-full",
+                          rowFullWidth ? "max-w-none" : "max-w-[820px]",
+                          isUser ? "justify-end" : "justify-start",
+                        )}
+                      >
+                        {(() => {
+                          const partNodes = m.parts.map((p, i) => {
+                            const partKey = `${m.uuid}:${i}`;
+                            // Edit/MultiEdit/ExitPlanMode parts the plan card subsumes.
+                            if (hiddenParts.has(partKey)) return null;
+                            // tool_result renders inline within its tool_use; an empty
+                            // wrapper here would add a stray flex gap.
+                            if (p.kind === "tool_result") return null;
+                            const planVersionIndex =
+                              planVersionByPart.get(partKey) ?? -1;
+                            return (
+                              <PartView
+                                key={i}
+                                messageUuid={m.uuid}
+                                partIndex={i}
+                                partAnns={partMap?.get(i) ?? EMPTY_PART_ANNS}
+                                repaintNonce={repaintNonce}
+                                pendingCover={
+                                  pending
+                                    ? coverForSpanPart(
+                                        pending.data.start,
+                                        pending.data.end,
+                                        m.uuid,
+                                        i,
+                                        partOrder,
+                                      )
+                                    : null
+                                }
+                                onClickAnnotation={handleClickAnnotation}
+                                part={p}
+                                message={m}
+                                result={
+                                  p.kind === "tool_use"
+                                    ? resultByToolUseId.get(p.id)
+                                    : undefined
+                                }
+                                terminalReady={terminalReady}
+                                onSendKeys={onSendKeys}
+                                planVersions={
+                                  planVersionIndex >= 0
+                                    ? planVersions
+                                    : EMPTY_PLAN_VERSIONS
+                                }
+                                planVersionIndex={planVersionIndex}
+                                encoded={encoded}
+                                planShowsBody={
+                                  planVersionIndex >= 0 && find.open
+                                }
+                              />
+                            );
+                          });
+                          if (!isUser) {
+                            return (
+                              <div
+                                className={cn(
+                                  "flex w-full flex-col",
+                                  // Matches the 12px two rows of the run sit apart
+                                  // (pb-2 + pt-1), so the summary line joins the
+                                  // same rhythm instead of clamping to what it opens.
+                                  run && idx === run.start ? "gap-3" : "gap-1",
+                                )}
+                              >
+                                {run && idx === run.start && (
+                                  <ToolRunHeader
+                                    label={run.label}
+                                    open
+                                    live={run === liveRun}
+                                    onToggle={() => toggleRun(run.key)}
+                                  />
+                                )}
+                                <div className="flex w-full flex-col gap-1.5">
+                                  {partNodes}
+                                </div>
+                                {run &&
+                                  runCapped &&
+                                  idx === run.peekEnd &&
+                                  run.peekEnd < run.end && (
+                                    <ToolRunMore
+                                      hidden={run.end - run.peekEnd}
+                                      onShowAll={() => showWholeRun(run.key)}
+                                    />
+                                  )}
+                                {turnFilesByRow.has(idx) && (
+                                  <TurnFilesStrip
+                                    files={turnFilesByRow.get(idx)!}
+                                    encoded={encoded}
+                                    cwd={cwd}
+                                  />
+                                )}
+                                {/* Only on the newest turn's last row, once the
+                                  reply has finished. */}
+                                {idx === replyMeta?.idx && !working && (
+                                  <div
+                                    className="flex items-center gap-[7px] pl-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                                    data-find-skip=""
+                                  >
+                                    <TimeAgo
+                                      ts={m.timestamp}
+                                      variant="message"
+                                      className="text-[11px] text-[var(--text-tertiary)]"
+                                    />
+                                    <CopyButton
+                                      getText={() => replyMeta.text}
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            );
                           }
-                          open={false}
-                          live={run === liveRun}
-                          onToggle={() => toggleRun(run.key)}
-                        />
+                          const imageOnly = isImageOnlyMessage(m);
+                          return (
+                            <div className="flex max-w-[80%] flex-col items-end gap-1">
+                              {/* An abandoned prompt keeps its bubble — you did type
+                          it — but drops the fill for a dashed edge, so it reads
+                          as a draft that never left. */}
+                              <div
+                                className={cn(
+                                  "flex gap-1.5",
+                                  aborted && "opacity-55",
+                                  imageOnly
+                                    ? // Attachments carry their own edges: no bubble
+                                      // to draw a second border inside them, and they
+                                      // wrap sideways instead of stacking.
+                                      "w-fit flex-wrap justify-end"
+                                    : [
+                                        "w-full flex-col rounded-2xl rounded-br-sm border border-[var(--border)] px-3.5 py-2",
+                                        aborted
+                                          ? "border-dashed bg-transparent"
+                                          : "bg-[var(--bg-surface)]",
+                                      ],
+                                )}
+                                style={
+                                  imageOnly
+                                    ? { maxWidth: IMAGE_GRID_MAX_W }
+                                    : undefined
+                                }
+                              >
+                                {imageOnly ? (
+                                  partNodes
+                                ) : (
+                                  <CollapsibleUserMessage
+                                    reveal={idx === findRow}
+                                  >
+                                    {partNodes}
+                                  </CollapsibleUserMessage>
+                                )}
+                              </div>
+                              {/* Meta row sits outside the bubble, bottom-right, and
+                          waits for a hover — except on an abandoned prompt,
+                          where "Not sent" is the whole point. */}
+                              <div
+                                className={cn(
+                                  "flex items-center gap-[7px] pr-0.5 transition-opacity",
+                                  !aborted &&
+                                    "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+                                )}
+                                data-find-skip=""
+                              >
+                                {aborted && (
+                                  <span
+                                    className="text-[11px] text-[var(--text-tertiary)]"
+                                    title="You interrupted this before it reached Claude, so it was never part of the conversation."
+                                  >
+                                    Not sent
+                                  </span>
+                                )}
+                                <TimeAgo
+                                  ts={m.timestamp}
+                                  variant="message"
+                                  className="text-[11px] text-[var(--text-tertiary)]"
+                                />
+                                <CopyButton getText={() => messageText(m)} />
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   );
-                }
-                // A plan card that has a prior version opens on its diff; let that
-                // row break out of the reading-width cap so the diff isn't boxed
-                // into the narrow column. First-version plans (body only) stay
-                // capped like normal messages.
-                const rowFullWidth = m.parts.some(
-                  (_p, i) =>
-                    (planVersionByPart.get(`${m.uuid}:${i}`) ?? -1) >= 1,
-                );
-                // iMessage-style: user turns are a right-aligned bubble capped in
-                // width; assistant turns run full-width with no bubble. Bash-mode
-                // turns read as terminal output, so they go left/full-width too.
-                const isUser = isRealUserTurn(m);
-                const aborted = isUser && abortedPrompts.has(m.uuid);
-                return (
-                  <div
-                    key={m.uuid || idx}
-                    data-msg-row={m.uuid}
-                    data-row={idx}
-                    className={cn(
-                      // scroll-mt keeps a jumped-to message off the very top edge.
-                      "group flex w-full justify-center px-4 scroll-mt-3",
-                      showHeader ? "pt-4 pb-2" : "pt-1 pb-2",
-                      // The whole band selects, so a drag from the gutter still
-                      // anchors to the prose instead of the unselectable scroller.
-                      !isUser && "select-text",
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        "flex w-full",
-                        rowFullWidth ? "max-w-none" : "max-w-[820px]",
-                        isUser ? "justify-end" : "justify-start",
-                      )}
-                    >
-                      {(() => {
-                        const partNodes = m.parts.map((p, i) => {
-                          const partKey = `${m.uuid}:${i}`;
-                          // Edit/MultiEdit/ExitPlanMode parts the plan card subsumes.
-                          if (hiddenParts.has(partKey)) return null;
-                          // tool_result renders inline within its tool_use; an empty
-                          // wrapper here would add a stray flex gap.
-                          if (p.kind === "tool_result") return null;
-                          const planVersionIndex =
-                            planVersionByPart.get(partKey) ?? -1;
-                          return (
-                            <PartView
-                              key={i}
-                              messageUuid={m.uuid}
-                              partIndex={i}
-                              partAnns={partMap?.get(i) ?? EMPTY_PART_ANNS}
-                              repaintNonce={repaintNonce}
-                              pendingCover={
-                                pending
-                                  ? coverForSpanPart(
-                                      pending.data.start,
-                                      pending.data.end,
-                                      m.uuid,
-                                      i,
-                                      partOrder,
-                                    )
-                                  : null
-                              }
-                              onClickAnnotation={handleClickAnnotation}
-                              part={p}
-                              message={m}
-                              result={
-                                p.kind === "tool_use"
-                                  ? resultByToolUseId.get(p.id)
-                                  : undefined
-                              }
-                              terminalReady={terminalReady}
-                              onSendKeys={onSendKeys}
-                              planVersions={
-                                planVersionIndex >= 0
-                                  ? planVersions
-                                  : EMPTY_PLAN_VERSIONS
-                              }
-                              planVersionIndex={planVersionIndex}
-                              encoded={encoded}
-                              planShowsBody={planVersionIndex >= 0 && find.open}
-                            />
-                          );
-                        });
-                        if (!isUser) {
-                          return (
-                            <div
-                              className={cn(
-                                "flex w-full flex-col",
-                                // Matches the 12px two rows of the run sit apart
-                                // (pb-2 + pt-1), so the summary line joins the
-                                // same rhythm instead of clamping to what it opens.
-                                run && idx === run.start ? "gap-3" : "gap-1",
-                              )}
-                            >
-                              {run && idx === run.start && (
-                                <ToolRunHeader
-                                  label={run.label}
-                                  open
-                                  live={run === liveRun}
-                                  onToggle={() => toggleRun(run.key)}
-                                />
-                              )}
-                              <div className="flex w-full flex-col gap-1.5">
-                                {partNodes}
-                              </div>
-                              {run &&
-                                runCapped &&
-                                idx === run.peekEnd &&
-                                run.peekEnd < run.end && (
-                                  <ToolRunMore
-                                    hidden={run.end - run.peekEnd}
-                                    onShowAll={() => showWholeRun(run.key)}
-                                  />
-                                )}
-                              {turnFilesByRow.has(idx) && (
-                                <TurnFilesStrip
-                                  files={turnFilesByRow.get(idx)!}
-                                  encoded={encoded}
-                                  cwd={cwd}
-                                />
-                              )}
-                              {/* Only on the newest turn's last row, once the
-                                  reply has finished. */}
-                              {idx === replyMeta?.idx && !working && (
-                                <div
-                                  className="flex items-center gap-[7px] pl-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
-                                  data-find-skip=""
-                                >
-                                  <TimeAgo
-                                    ts={m.timestamp}
-                                    variant="message"
-                                    className="text-[11px] text-[var(--text-tertiary)]"
-                                  />
-                                  <CopyButton getText={() => replyMeta.text} />
-                                </div>
-                              )}
-                            </div>
-                          );
-                        }
-                        const imageOnly = isImageOnlyMessage(m);
-                        return (
-                          <div className="flex max-w-[80%] flex-col items-end gap-1">
-                            {/* An abandoned prompt keeps its bubble — you did type
-                          it — but drops the fill for a dashed edge, so it reads
-                          as a draft that never left. */}
-                            <div
-                              className={cn(
-                                "flex gap-1.5",
-                                aborted && "opacity-55",
-                                imageOnly
-                                  ? // Attachments carry their own edges: no bubble
-                                    // to draw a second border inside them, and they
-                                    // wrap sideways instead of stacking.
-                                    "w-fit flex-wrap justify-end"
-                                  : [
-                                      "w-full flex-col rounded-2xl rounded-br-sm border border-[var(--border)] px-3.5 py-2",
-                                      aborted
-                                        ? "border-dashed bg-transparent"
-                                        : "bg-[var(--bg-surface)]",
-                                    ],
-                              )}
-                              style={
-                                imageOnly
-                                  ? { maxWidth: IMAGE_GRID_MAX_W }
-                                  : undefined
-                              }
-                            >
-                              {imageOnly ? (
-                                partNodes
-                              ) : (
-                                <CollapsibleUserMessage
-                                  reveal={idx === findRow}
-                                >
-                                  {partNodes}
-                                </CollapsibleUserMessage>
-                              )}
-                            </div>
-                            {/* Meta row sits outside the bubble, bottom-right, and
-                          waits for a hover — except on an abandoned prompt,
-                          where "Not sent" is the whole point. */}
-                            <div
-                              className={cn(
-                                "flex items-center gap-[7px] pr-0.5 transition-opacity",
-                                !aborted &&
-                                  "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
-                              )}
-                              data-find-skip=""
-                            >
-                              {aborted && (
-                                <span
-                                  className="text-[11px] text-[var(--text-tertiary)]"
-                                  title="You interrupted this before it reached Claude, so it was never part of the conversation."
-                                >
-                                  Not sent
-                                </span>
-                              )}
-                              <TimeAgo
-                                ts={m.timestamp}
-                                variant="message"
-                                className="text-[11px] text-[var(--text-tertiary)]"
-                              />
-                              <CopyButton getText={() => messageText(m)} />
-                            </div>
-                          </div>
-                        );
-                      })()}
+                })}
+                {working && !liveRun && (
+                  // Mirror a message row's layout (px-4 band + centered 820 column)
+                  // so the pill's left edge lands on the same column edge as the
+                  // prose and "Ran …" rows above it, at every viewport width.
+                  // A live run already shimmers its own heading; two "still going"
+                  // signals stacked read as two things happening.
+                  <div className="flex w-full justify-center px-4">
+                    <div className="w-full max-w-[820px]">
+                      <TypingIndicator />
                     </div>
                   </div>
-                );
-              })}
-              {working && !liveRun && (
-                // Mirror a message row's layout (px-4 band + centered 820 column)
-                // so the pill's left edge lands on the same column edge as the
-                // prose and "Ran …" rows above it, at every viewport width.
-                // A live run already shimmers its own heading; two "still going"
-                // signals stacked read as two things happening.
-                <div className="flex w-full justify-center px-4">
-                  <div className="w-full max-w-[820px]">
-                    <TypingIndicator />
-                  </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          </div>
-          {/* Blur-fade where messages scroll up under the composer. Deliberately
+            {/* Blur-fade where messages scroll up under the composer. Deliberately
           faint — a thin strip with a light blur that the mask ramps out to
           nothing, so the last line dissolves instead of sitting under a fog
           band. pointer-events-none so it never blocks scrolling/selection. */}
-          <div
-            className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-4 backdrop-blur-[1px]"
-            style={{
-              background: "linear-gradient(to top, var(--bg), transparent)",
-              WebkitMaskImage: "linear-gradient(to top, black, transparent)",
-              maskImage: "linear-gradient(to top, black, transparent)",
-            }}
-          />
-          {showScrollDown && (
-            <button
-              onClick={scrollToBottom}
-              title="Scroll to latest"
-              aria-label="Scroll to latest"
-              className="absolute bottom-4 right-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] shadow-lg transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text)]"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-4 backdrop-blur-[1px]"
+              style={{
+                background: "linear-gradient(to top, var(--bg), transparent)",
+                WebkitMaskImage: "linear-gradient(to top, black, transparent)",
+                maskImage: "linear-gradient(to top, black, transparent)",
+              }}
+            />
+            {showScrollDown && (
+              <button
+                onClick={scrollToBottom}
+                title="Scroll to latest"
+                aria-label="Scroll to latest"
+                className="absolute bottom-4 right-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] shadow-lg transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text)]"
               >
-                <polyline points="6 9 12 15 18 9" />
-              </svg>
-            </button>
-          )}
-        </div>
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+            )}
+          </div>
 
-        {pending && (
-          <CommentPopover
-            position={pending.position}
-            selectedText={pending.selectedText}
-            context={chatContext(messages, pending.data.start.messageUuid)}
-            onSubmit={selection.submit}
-            onClose={selection.cancel}
-          />
-        )}
-        {editing && (
-          <CommentPopover
-            position={editing.pos}
-            selectedText={editing.annotation.selectedText}
-            initialComment={editing.annotation.comment}
-            submitLabel="Save"
-            onSubmit={submitEdit}
-            onClose={() => setEditing(null)}
-            onDelete={() => {
-              onRemoveAnnotation(editing.annotation.id);
-              setEditing(null);
-            }}
-          />
-        )}
-      </ToolOutputContext.Provider>
+          {pending && (
+            <CommentPopover
+              position={pending.position}
+              selectedText={pending.selectedText}
+              context={chatContext(messages, pending.data.start.messageUuid)}
+              onSubmit={selection.submit}
+              onClose={selection.cancel}
+            />
+          )}
+          {editing && (
+            <CommentPopover
+              position={editing.pos}
+              selectedText={editing.annotation.selectedText}
+              initialComment={editing.annotation.comment}
+              submitLabel="Save"
+              onSubmit={submitEdit}
+              onClose={() => setEditing(null)}
+              onDelete={() => {
+                onRemoveAnnotation(editing.annotation.id);
+                setEditing(null);
+              }}
+            />
+          )}
+        </ToolOutputContext.Provider>
+      </MarkdownHostContext.Provider>
     </SessionCwdContext.Provider>
   );
 });
