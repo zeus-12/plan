@@ -11,9 +11,10 @@ import { ImageLightbox } from "@/renderer/components/image-lightbox";
 import type { MarkdownHost } from "@plan/shared/components/markdown";
 import { useTheme } from "@plan/shared/components/theme-provider";
 import { basename } from "@plan/shared/lib/path";
-import { cn } from "@plan/shared/lib/utils";
+import { cn, sameJson } from "@plan/shared/lib/utils";
 import type { FileRefLocation } from "@/common/shared-types";
 import { OpenPathMenu } from "@/renderer/features/external-apps/open-in-menu";
+import { createExternalValues } from "@/renderer/lib/external-value";
 import { mediaKind } from "@/renderer/features/files/image-paths";
 import {
   fileUrl,
@@ -23,6 +24,7 @@ import {
   useFileRefHost,
   type FileRefHost,
 } from "@/renderer/features/files/file-ref";
+import { fittedBox, useMediaSize, type MediaSize } from "./media-size";
 
 interface ImageGallery {
   register: (img: HTMLImageElement) => () => void;
@@ -70,13 +72,20 @@ export function ImageGalleryScope({ children }: { children: ReactNode }) {
   );
 }
 
+const MEDIA_MAX = { height: 480 };
+const MEDIA_BOX = "block max-h-[480px] max-w-full object-contain";
+
 function GalleryImage({
   src,
   alt,
+  size,
+  onSize,
   onError,
 }: {
   src: string;
   alt: string;
+  size: MediaSize | undefined;
+  onSize: (width: number, height: number) => void;
   onError: () => void;
 }) {
   const gallery = useContext(ImageGalleryContext);
@@ -89,32 +98,42 @@ function GalleryImage({
       ref={ref}
       src={src}
       alt={alt}
+      decoding="async"
+      onLoad={(e) =>
+        onSize(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)
+      }
       onError={onError}
       onClick={
         gallery ? () => ref.current && gallery.open(ref.current) : undefined
       }
-      className={cn(
-        "block max-h-[480px] max-w-full",
-        gallery && "cursor-zoom-in",
-      )}
+      style={fittedBox(size, MEDIA_MAX)}
+      className={cn(MEDIA_BOX, gallery && "cursor-zoom-in")}
     />
   );
 }
 
-/** undefined while the disk check runs, null when no such file exists. */
+const located = createExternalValues<FileRefLocation | null>();
+const locateAsks = new Map<string, number>();
+
+/** undefined until the disk has answered, null when no such file exists. The last answer shows at once and is checked again. */
 function useLocatedRef(host: FileRefHost, ref: string) {
-  const [loc, setLoc] = useState<FileRefLocation | null | undefined>();
+  const key = `${host.encoded}\n${ref}`;
   useEffect(() => {
-    let live = true;
-    setLoc(undefined);
-    locateFileRef(host.encoded, ref)
-      .then((r) => live && setLoc(r))
-      .catch(() => live && setLoc(null));
-    return () => {
-      live = false;
-    };
-  }, [host.encoded, ref]);
-  return loc;
+    const ask = (locateAsks.get(key) ?? 0) + 1;
+    locateAsks.set(key, ask);
+    const newest = () => locateAsks.get(key) === ask;
+    locateFileRef(host.encoded, ref).then(
+      (loc) => {
+        if (!newest()) return;
+        if (located.has(key) && sameJson(located.get(key), loc)) return;
+        located.set(key, loc);
+      },
+      () => {
+        if (newest() && !located.has(key)) located.set(key, null);
+      },
+    );
+  }, [host.encoded, ref, key]);
+  return located.useValue(key);
 }
 
 function Skipped({ children }: { children: ReactNode }) {
@@ -185,6 +204,7 @@ function MediaElement({
 }) {
   const { isDark } = useTheme();
   const src = fileUrl(loc.absPath);
+  const [size, onSize] = useMediaSize(src);
   const kind = mediaKind(loc.absPath);
   if (kind === "video") {
     return (
@@ -192,8 +212,12 @@ function MediaElement({
         src={src}
         controls
         preload="metadata"
+        onLoadedMetadata={(e) =>
+          onSize(e.currentTarget.videoWidth, e.currentTarget.videoHeight)
+        }
         onError={onError}
-        className="block max-h-[480px] max-w-full bg-black"
+        style={fittedBox(size, MEDIA_MAX)}
+        className={cn(MEDIA_BOX, "bg-black")}
       />
     );
   }
@@ -209,7 +233,15 @@ function MediaElement({
       />
     );
   }
-  return <GalleryImage src={src} alt={alt} onError={onError} />;
+  return (
+    <GalleryImage
+      src={src}
+      alt={alt}
+      size={size}
+      onSize={onSize}
+      onError={onError}
+    />
+  );
 }
 
 function LocalMedia({

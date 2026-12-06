@@ -147,201 +147,207 @@ export function useRowWindow(
     [heightOf],
   );
 
-  const sync = useCallback(() => {
-    const el = scrollRef.current;
-    const content = contentRef.current;
-    if (!el || !content || !el.checkVisibility() || inPass.current) return;
-    inPass.current = true;
-    try {
-      const rows = content.querySelectorAll<HTMLElement>("[data-msg-row]");
-      const list = itemsRef.current;
-      const off = Math.min(mountRef.current, list.length);
-      const n = Math.min(off + rows.length, list.length);
-      if (n <= off) {
-        if (off > 0) requestMount(fitMount(off, off));
-        return;
-      }
-      const rowEl = (i: number) => rows[i - off];
-
-      // Width and prose size change every row's height at once, so every
-      // measurement taken under the old layout is worthless.
-      const key = `${el.clientWidth}|${getComputedStyle(
-        document.documentElement,
-      ).getPropertyValue("--prose-size")}`;
-      if (layoutKey.current !== key) {
-        layoutKey.current = key;
-        measured.current = new WeakMap();
-        reserved.current = new WeakMap();
-        estimate.current = SEED_ROW_HEIGHT;
-      }
-
-      const vh = el.clientHeight;
-      const base = content.offsetTop;
-      const paneTop = el.getBoundingClientRect().top;
-      /** Where a row sits relative to the visible box, to sub-pixel accuracy.
-       *  offsetTop is rounded to whole pixels, and a 1px error here is a visible
-       *  jolt when everything on the page resizes at once. */
-      const rowTop = (row: HTMLElement) =>
-        row.getBoundingClientRect().top - paneTop;
-      /** First row whose bottom edge is past `y`, in content coordinates. */
-      const rowAt = (y: number) => {
-        let lo = off;
-        let hi = n - 1;
-        let ans = n - 1;
-        while (lo <= hi) {
-          const mid = (lo + hi) >> 1;
-          const row = rowEl(mid);
-          if (row.offsetTop - base + row.offsetHeight > y) {
-            ans = mid;
-            hi = mid - 1;
-          } else lo = mid + 1;
+  // `onFrame` spends a jump's settle budget, which counts frames, not passes.
+  const pass = useCallback(
+    (onFrame: boolean) => {
+      const el = scrollRef.current;
+      const content = contentRef.current;
+      if (!el || !content || !el.checkVisibility() || inPass.current) return;
+      inPass.current = true;
+      try {
+        const rows = content.querySelectorAll<HTMLElement>("[data-msg-row]");
+        const list = itemsRef.current;
+        const off = Math.min(mountRef.current, list.length);
+        const n = Math.min(off + rows.length, list.length);
+        if (n <= off) {
+          if (off > 0) requestMount(fitMount(off, off));
+          return;
         }
-        return ans;
-      };
+        const rowEl = (i: number) => rows[i - off];
 
-      // A jump owns the scroll position outright. The target sits at an
-      // estimated offset until the rows around it render, so re-pin it every
-      // frame until those heights are real — one writer, converging, instead of
-      // a smooth scroll racing the window.
-      const goto = jump.current;
-      if (goto) {
-        const row = content.querySelector<HTMLElement>(
-          `[data-msg-row="${CSS.escape(goto.uuid)}"]`,
-        );
-        if (row) {
-          el.scrollTop = row.offsetTop - base - goto.at;
-          pinRef.current.wrote(el.scrollTop);
+        // Width and prose size change every row's height at once, so every
+        // measurement taken under the old layout is worthless.
+        const key = `${el.clientWidth}|${getComputedStyle(
+          document.documentElement,
+        ).getPropertyValue("--prose-size")}`;
+        if (layoutKey.current !== key) {
+          layoutKey.current = key;
+          measured.current = new WeakMap();
+          reserved.current = new WeakMap();
+          estimate.current = SEED_ROW_HEIGHT;
         }
-        anchor.current = null;
-        if (row && --goto.frames <= 0) jump.current = null;
-        else if (!row) {
-          const idx = list.findIndex(
-            (m) => (m as { uuid?: string }).uuid === goto.uuid,
+
+        const vh = el.clientHeight;
+        const base = content.offsetTop;
+        const paneTop = el.getBoundingClientRect().top;
+        /** Where a row sits relative to the visible box, to sub-pixel accuracy.
+         *  offsetTop is rounded to whole pixels, and a 1px error here is a visible
+         *  jolt when everything on the page resizes at once. */
+        const rowTop = (row: HTMLElement) =>
+          row.getBoundingClientRect().top - paneTop;
+        /** First row whose bottom edge is past `y`, in content coordinates. */
+        const rowAt = (y: number) => {
+          let lo = off;
+          let hi = n - 1;
+          let ans = n - 1;
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            const row = rowEl(mid);
+            if (row.offsetTop - base + row.offsetHeight > y) {
+              ans = mid;
+              hi = mid - 1;
+            } else lo = mid + 1;
+          }
+          return ans;
+        };
+
+        // A jump owns the scroll position outright. The target sits at an
+        // estimated offset until the rows around it render, so re-pin it every
+        // frame until those heights are real — one writer, converging, instead of
+        // a smooth scroll racing the window.
+        const goto = jump.current;
+        if (goto) {
+          const row = content.querySelector<HTMLElement>(
+            `[data-msg-row="${CSS.escape(goto.uuid)}"]`,
           );
-          if (idx >= 0 && idx < off) requestMount(idx);
-          else jump.current = null;
-        }
-      }
-
-      // Put the reader back where they were. Rows that just gained content are
-      // rarely the height they reserved, and every row above the viewport that
-      // changes moves the page under them. Restoring one known row is exact
-      // whatever changed, and does not depend on catching every row.
-      const hold = goto ? null : anchor.current;
-      anchor.current = null;
-      if (hold && hold.index >= off && hold.index < n) {
-        // Carry any scrolling done by someone else since the anchor was taken —
-        // a wheel, the restore-to-bottom on open, the overview rail. Without
-        // this the anchor undoes their move and a chat opens at the top.
-        //
-        // But when the document shrinks the browser clamps scrollTop to the new
-        // maximum, and that is layout, not intent. Counting it as a deliberate
-        // move carries the whole collapse into the restore and lands the reader
-        // thousands of px away — which is what opening find used to do.
-        const clampLoss = Math.max(
-          0,
-          hold.at - (el.scrollHeight - el.clientHeight),
-        );
-        const moved = el.scrollTop - hold.at + clampLoss;
-        // Measuring rows moves "the bottom". Only the owner knows whether the
-        // reader is following it: an anchor taken before the open restored to
-        // the bottom would otherwise hold a row and strand them above it.
-        const raw = pinRef.current.following()
-          ? el.scrollHeight - el.clientHeight
-          : el.scrollTop + (rowTop(rowEl(hold.index)) - hold.offset + moved);
-        // Snap to the device pixel grid. The compositor snaps scrollTop anyway,
-        // so an unsnapped target can never be reached and the correction
-        // re-fires every frame, leaving a permanent half-pixel offset.
-        const dpr = window.devicePixelRatio || 1;
-        const want = Math.round(raw * dpr) / dpr;
-        if (Math.abs(el.scrollTop - want) > 0.05) {
-          el.scrollTop = want;
-          pinRef.current.wrote(el.scrollTop);
-        }
-      }
-      const top = el.scrollTop;
-
-      let changed = false;
-      const prev = rangeRef.current;
-      const measureRow = (i: number) => {
-        const h = rowEl(i).offsetHeight;
-        if (h <= 0) return;
-        const was = measured.current.get(list[i]);
-        if (was !== undefined && Math.abs(was - h) <= 0.5) return;
-        measured.current.set(list[i], h);
-        changed = true;
-      };
-      for (
-        let i = Math.max(prev.start, off);
-        i <= Math.min(prev.end, n - 1);
-        i++
-      )
-        measureRow(i);
-      if (changed) {
-        // Mean, not median. This estimate reserves height for rows nobody has
-        // visited and the document height is their SUM, so only the mean keeps
-        // that sum unbiased — tool rows are ~33px against ~150px of prose.
-        let sum = 0;
-        let count = 0;
-        for (let i = off; i < n; i++) {
-          const h = measured.current.get(list[i]);
-          if (h !== undefined) {
-            sum += h;
-            count++;
+          if (row) {
+            el.scrollTop = row.offsetTop - base - goto.at;
+            pinRef.current.wrote(el.scrollTop);
+          }
+          anchor.current = null;
+          if (row) {
+            if (onFrame && --goto.frames <= 0) jump.current = null;
+          } else {
+            const idx = list.findIndex(
+              (m) => (m as { uuid?: string }).uuid === goto.uuid,
+            );
+            if (idx >= 0 && idx < off) requestMount(idx);
+            else jump.current = null;
           }
         }
-        if (count > 0) estimate.current = sum / count;
-      }
-      const first = rowAt(top - RENDER_MARGIN * vh);
-      const last = rowAt(top + vh + RENDER_MARGIN * vh);
-      const keepFirst = rowAt(top - KEEP_MARGIN * vh);
-      const keepLast = rowAt(top + vh + KEEP_MARGIN * vh);
-      const start = Math.min(first, Math.max(prev.start, keepFirst));
-      const end = Math.max(last, Math.min(prev.end, keepLast));
-      // Nearing the spacer: mount the rows it stands for. It shrinks by exactly
-      // what they reserve, so nothing on screen moves.
-      if (off > 0 && pinRef.current.placed()) {
-        requestMount(
-          extendMount(
-            off,
-            rowEl(off).offsetTop - base,
-            top - KEEP_MARGIN * vh,
-            MOUNT_BATCH * vh,
-            space,
-          ),
-        );
-      }
-      // One more pass after a jump's last frame takes the anchor, so heights
-      // that settle above the target afterwards are compensated.
-      if (goto) schedule.current();
-      // Remember where the reader is, every pass. Anything that changes a row's
-      // height before the next pass — the window moving, shiki resolving, find
-      // unfolding every run — is then undone against this. When nothing moved,
-      // the restore above computes the same offset and writes nothing.
-      if (!goto) {
-        const at = rowAt(top);
-        anchor.current = {
-          index: at,
-          offset: rowTop(rowEl(at)),
-          at: top,
+
+        // Put the reader back where they were. Rows that just gained content are
+        // rarely the height they reserved, and every row above the viewport that
+        // changes moves the page under them. Restoring one known row is exact
+        // whatever changed, and does not depend on catching every row.
+        const hold = goto ? null : anchor.current;
+        anchor.current = null;
+        if (hold && hold.index >= off && hold.index < n) {
+          // Carry any scrolling done by someone else since the anchor was taken —
+          // a wheel, the restore-to-bottom on open, the overview rail. Without
+          // this the anchor undoes their move and a chat opens at the top.
+          //
+          // But when the document shrinks the browser clamps scrollTop to the new
+          // maximum, and that is layout, not intent. Counting it as a deliberate
+          // move carries the whole collapse into the restore and lands the reader
+          // thousands of px away — which is what opening find used to do.
+          const clampLoss = Math.max(
+            0,
+            hold.at - (el.scrollHeight - el.clientHeight),
+          );
+          const moved = el.scrollTop - hold.at + clampLoss;
+          // Measuring rows moves "the bottom". Only the owner knows whether the
+          // reader is following it: an anchor taken before the open restored to
+          // the bottom would otherwise hold a row and strand them above it.
+          const raw = pinRef.current.following()
+            ? el.scrollHeight - el.clientHeight
+            : el.scrollTop + (rowTop(rowEl(hold.index)) - hold.offset + moved);
+          // Snap to the device pixel grid. The compositor snaps scrollTop anyway,
+          // so an unsnapped target can never be reached and the correction
+          // re-fires every frame, leaving a permanent half-pixel offset.
+          const dpr = window.devicePixelRatio || 1;
+          const want = Math.round(raw * dpr) / dpr;
+          if (Math.abs(el.scrollTop - want) > 0.05) {
+            el.scrollTop = want;
+            pinRef.current.wrote(el.scrollTop);
+          }
+        }
+        const top = el.scrollTop;
+
+        let changed = false;
+        const prev = rangeRef.current;
+        const measureRow = (i: number) => {
+          const h = rowEl(i).offsetHeight;
+          if (h <= 0) return;
+          const was = measured.current.get(list[i]);
+          if (was !== undefined && Math.abs(was - h) <= 0.5) return;
+          measured.current.set(list[i], h);
+          changed = true;
         };
+        for (
+          let i = Math.max(prev.start, off);
+          i <= Math.min(prev.end, n - 1);
+          i++
+        )
+          measureRow(i);
+        if (changed) {
+          // Mean, not median. This estimate reserves height for rows nobody has
+          // visited and the document height is their SUM, so only the mean keeps
+          // that sum unbiased — tool rows are ~33px against ~150px of prose.
+          let sum = 0;
+          let count = 0;
+          for (let i = off; i < n; i++) {
+            const h = measured.current.get(list[i]);
+            if (h !== undefined) {
+              sum += h;
+              count++;
+            }
+          }
+          if (count > 0) estimate.current = sum / count;
+        }
+        const first = rowAt(top - RENDER_MARGIN * vh);
+        const last = rowAt(top + vh + RENDER_MARGIN * vh);
+        const keepFirst = rowAt(top - KEEP_MARGIN * vh);
+        const keepLast = rowAt(top + vh + KEEP_MARGIN * vh);
+        const start = Math.min(first, Math.max(prev.start, keepFirst));
+        const end = Math.max(last, Math.min(prev.end, keepLast));
+        // Nearing the spacer: mount the rows it stands for. It shrinks by exactly
+        // what they reserve, so nothing on screen moves.
+        if (off > 0 && pinRef.current.placed()) {
+          requestMount(
+            extendMount(
+              off,
+              rowEl(off).offsetTop - base,
+              top - KEEP_MARGIN * vh,
+              MOUNT_BATCH * vh,
+              space,
+            ),
+          );
+        }
+        // One more pass after a jump's last frame takes the anchor, so heights
+        // that settle above the target afterwards are compensated.
+        if (goto) schedule.current();
+        // Remember where the reader is, every pass. Anything that changes a row's
+        // height before the next pass — the window moving, shiki resolving, find
+        // unfolding every run — is then undone against this. When nothing moved,
+        // the restore above computes the same offset and writes nothing.
+        if (!goto) {
+          const at = rowAt(top);
+          anchor.current = {
+            index: at,
+            offset: rowTop(rowEl(at)),
+            at: top,
+          };
+        }
+        if (start !== prev.start || end !== prev.end) {
+          setRange({ start, end });
+        }
+      } finally {
+        inPass.current = false;
       }
-      if (start !== prev.start || end !== prev.end) {
-        setRange({ start, end });
-      }
-    } finally {
-      inPass.current = false;
-    }
-  }, [scrollRef, contentRef, space, requestMount]);
+    },
+    [scrollRef, contentRef, space, requestMount],
+  );
+  const sync = useCallback(() => pass(false), [pass]);
 
   const schedule = useRef<() => void>(() => {});
   schedule.current = useCallback(() => {
     if (rafRef.current) return;
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = 0;
-      sync();
+      pass(true);
     });
-  }, [sync]);
+  }, [pass]);
   const scheduleStable = useCallback(() => schedule.current(), []);
 
   const scrollToRow = useCallback((uuid: string, at = JUMP_MARGIN) => {

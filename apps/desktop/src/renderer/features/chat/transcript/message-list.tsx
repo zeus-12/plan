@@ -80,6 +80,7 @@ import {
   truncate,
   type ToolResult,
 } from "./transcript-model";
+import { fittedBox, useMediaSize } from "./media-size";
 import { useRowWindow } from "./row-window";
 import {
   resolveFindSegments,
@@ -839,6 +840,7 @@ function mediaUrl(path: string): string {
 const IMAGE_TILE = "h-[86px] w-[130px]";
 /** Three tiles + their gaps — the wrap point for an attachment grid. */
 const IMAGE_GRID_MAX_W = 3 * 130 + 2 * 6;
+const LONE_IMAGE_MAX = { width: 280, height: 200 };
 
 function TranscriptImage({
   src,
@@ -853,6 +855,7 @@ function TranscriptImage({
   onOpen: () => void;
 }) {
   const [failed, setFailed] = useState(false);
+  const [size, onSize] = useMediaSize(src);
   if (failed) {
     return (
       <div
@@ -873,8 +876,12 @@ function TranscriptImage({
       alt="Attached image"
       loading="lazy"
       decoding="async"
+      onLoad={(e) =>
+        onSize(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)
+      }
       onError={() => setFailed(true)}
       onClick={onOpen}
+      style={tiled ? undefined : fittedBox(size, LONE_IMAGE_MAX)}
       className={cn(
         "cursor-zoom-in rounded-[10px] ring-[var(--border)] transition-shadow hover:ring-1",
         tiled
@@ -2012,7 +2019,7 @@ export const MessageList = memo(function MessageList({
     if (visibleRef.current && followingBottomRef.current) applyScrollTarget();
   }, [items.length, deferredMessages, working, applyScrollTarget]);
 
-  const scheduleWindow = rowWindow.schedule;
+  const syncWindow = rowWindow.sync;
   // Rows grow after their row is committed (shiki, images, a
   // content-visibility'd row rendering for real), which silently walks the
   // viewport away from wherever it was pinned.
@@ -2021,14 +2028,15 @@ export const MessageList = memo(function MessageList({
     if (!content) return;
     const ro = new ResizeObserver(() => {
       if (!visibleRef.current) return;
-      // A row that just grew (shiki, an image) has a stale reservation.
-      scheduleWindow();
+      // Re-anchor now, not next frame: this runs before the paint that would
+      // show the rows above the reader at their new height.
+      syncWindow();
       if (followingBottomRef.current) applyScrollTarget();
       else if (performance.now() < settleUntilRef.current) applyScrollTarget();
     });
     ro.observe(content);
     return () => ro.disconnect();
-  }, [applyScrollTarget, scheduleWindow]);
+  }, [applyScrollTarget, syncWindow]);
 
   // Record the position so returning to this chat resumes where it was left.
   // scrollTop lands on every event (cheap); the anchor row is sampled once
