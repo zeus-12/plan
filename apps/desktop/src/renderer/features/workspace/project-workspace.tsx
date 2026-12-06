@@ -126,7 +126,7 @@ import { ThemeMenu } from "@/renderer/features/settings/theme-menu";
 import { OpenInMenu } from "@/renderer/features/external-apps/open-in-menu";
 import { DebugMenu } from "@/renderer/features/debug/debug-menu";
 import { useDebugModeEnabled } from "@/renderer/features/debug/debug-mode";
-import { getDefaultExternalApp } from "@/renderer/features/external-apps/external-apps-store";
+import { defaultExternalApp } from "@/renderer/features/external-apps/external-apps-store";
 import { SwitcherOverlay } from "./switcher-overlay";
 import { useTabSwitcher } from "./use-tab-switcher";
 import { useCtrlTabAcrossChatsEnabled } from "./chat-switcher-setting";
@@ -2330,19 +2330,26 @@ function ProjectWorkspaceImpl({
       if (!meta || !e.shiftKey || e.altKey || e.key.toLowerCase() !== "o")
         return;
       const { relPath, subPath } = openTarget(activeTab);
-      const app = getDefaultExternalApp({
-        scope: "header",
-        isFolder: relPath === null,
-      });
-      if (!app) return;
       e.preventDefault();
+      const failed = () =>
+        pushToast({ title: "Could not open that app." }, 4_000);
 
-      void window.electronAPI
-        .openInExternalApp(app.id, project.encoded, relPath, subPath)
-        .then((r) => {
+      void defaultExternalApp(
+        { scope: "header", isFolder: relPath === null },
+        { encoded: project.encoded, relPath, subPath },
+      )
+        .then(async (app) => {
+          if (!app) return;
+          const r = await window.electronAPI.openInExternalApp(
+            app.id,
+            project.encoded,
+            relPath,
+            subPath,
+          );
           if (!r.ok)
             pushToast({ title: r.error ?? "Could not open that app." }, 4_000);
-        });
+        })
+        .catch(failed);
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ExternalApp } from "@/common/shared-types";
 import {
+  PLAN_APP,
   appsFor,
   resolveDefault,
 } from "@/renderer/features/external-apps/external-apps-store";
@@ -11,7 +12,7 @@ const app = (id: string, kind: ExternalApp["kind"]): ExternalApp => ({
   kind,
   icon: null,
 });
-const APPS = [
+const INSTALLED = [
   app("finder", "file-manager"),
   app("preview", "viewer"),
   app("quicktime", "viewer"),
@@ -21,58 +22,95 @@ const APPS = [
 ];
 const file = (path: string) => ({ scope: "file", path }) as const;
 const header = (isFolder: boolean) => ({ scope: "header", isFolder }) as const;
+const ids = (list: ExternalApp[]) => list.map((a) => a.id);
+
+describe("Open-in apps", () => {
+  it("offers only the viewers confirmed for the target", () => {
+    expect(ids(appsFor(INSTALLED, [], false))).toEqual([
+      "finder",
+      "cursor",
+      "zed",
+      "ghostty",
+    ]);
+    expect(ids(appsFor(INSTALLED, ["preview"], false))).toEqual([
+      "finder",
+      "preview",
+      "cursor",
+      "zed",
+      "ghostty",
+    ]);
+  });
+
+  it("lists Plan first only for a file the workspace holds", () => {
+    expect(ids(appsFor(INSTALLED, [], true))[0]).toBe(PLAN_APP.id);
+    expect(ids(appsFor(INSTALLED, [], false))).not.toContain(PLAN_APP.id);
+  });
+});
 
 describe("Open-in defaults", () => {
-  it("starts each kind of file in a sensible app", () => {
-    expect(resolveDefault(APPS, file("/a/x.png"), null, {})?.id).toBe(
-      "preview",
-    );
-    expect(resolveDefault(APPS, file("/a/x.mp4"), null, {})?.id).toBe(
+  const all = appsFor(INSTALLED, ["preview", "quicktime"], false);
+  const noViewers = appsFor(INSTALLED, [], false);
+
+  it("starts each kind of outside file in a sensible app", () => {
+    expect(resolveDefault(all, file("/a/x.png"), null, {})?.id).toBe("preview");
+    expect(resolveDefault(all, file("/a/x.mp4"), null, {})?.id).toBe(
       "quicktime",
     );
-    expect(resolveDefault(APPS, file("/a/x.mp3"), null, {})?.id).toBe(
+    expect(resolveDefault(all, file("/a/x.mp3"), null, {})?.id).toBe(
       "quicktime",
     );
-    expect(resolveDefault(APPS, file("/a/x.ts"), null, {})?.id).toBe("cursor");
-    expect(resolveDefault(APPS, file("/a/Makefile"), null, {})?.id).toBe(
+    expect(resolveDefault(noViewers, file("/a/x.ts"), null, {})?.id).toBe(
+      "cursor",
+    );
+    expect(resolveDefault(noViewers, file("/a/Makefile"), null, {})?.id).toBe(
       "cursor",
     );
   });
 
+  it("starts every workspace file in Plan, whatever its format", () => {
+    const withPlan = appsFor(INSTALLED, ["preview", "quicktime"], true);
+    for (const path of ["/a/x.png", "/a/x.mp4", "/a/x.ts", "/a/Makefile"]) {
+      expect(resolveDefault(withPlan, file(path), null, {})?.id).toBe("plan");
+    }
+  });
+
   it("remembers a pick per extension only", () => {
-    const picks = { png: "zed" };
-    expect(resolveDefault(APPS, file("/a/x.png"), null, picks)?.id).toBe("zed");
-    expect(resolveDefault(APPS, file("/a/x.jpg"), null, picks)?.id).toBe(
+    const picks = { png: "zed", ts: "cursor" };
+    const withPlan = appsFor(INSTALLED, [], true);
+    expect(resolveDefault(all, file("/a/x.png"), null, picks)?.id).toBe("zed");
+    expect(resolveDefault(all, file("/a/x.jpg"), null, picks)?.id).toBe(
       "preview",
     );
+    expect(resolveDefault(withPlan, file("/a/x.ts"), null, picks)?.id).toBe(
+      "cursor",
+    );
+  });
+
+  it("drops a Plan pick for a file outside the workspace", () => {
+    expect(
+      resolveDefault(noViewers, file("/a/x.ts"), null, { ts: "plan" })?.id,
+    ).toBe("cursor");
   });
 
   it("keeps the header's pick separate from file picks", () => {
     expect(
-      resolveDefault(APPS, header(true), "ghostty", { ts: "zed" })?.id,
+      resolveDefault(noViewers, header(true), "ghostty", { ts: "zed" })?.id,
     ).toBe("ghostty");
-    expect(resolveDefault(APPS, header(true), null, { ts: "zed" })?.id).toBe(
-      "cursor",
-    );
+    expect(
+      resolveDefault(noViewers, header(true), null, { ts: "zed" })?.id,
+    ).toBe("cursor");
   });
 
-  it("never offers a viewer for a folder", () => {
-    expect(appsFor(APPS, header(true)).map((a) => a.id)).not.toContain(
-      "preview",
-    );
-    expect(resolveDefault(APPS, header(true), "preview", {})?.id).toBe(
+  it("falls back when the remembered viewer can't take the target", () => {
+    expect(resolveDefault(noViewers, header(false), "preview", {})?.id).toBe(
       "cursor",
     );
-    expect(resolveDefault(APPS, header(false), "preview", {})?.id).toBe(
-      "preview",
-    );
-  });
-
-  it("falls back when the remembered app is gone", () => {
-    const noViewers = APPS.filter((a) => a.kind !== "viewer");
     expect(
       resolveDefault(noViewers, file("/a/x.png"), null, { png: "preview" })?.id,
     ).toBe("cursor");
+    expect(resolveDefault(all, header(false), "preview", {})?.id).toBe(
+      "preview",
+    );
     expect(resolveDefault([], file("/a/x.png"), null, {})).toBeNull();
   });
 });

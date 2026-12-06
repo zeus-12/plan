@@ -3,6 +3,12 @@ import { createPortal } from "react-dom";
 import { basename } from "@plan/shared/lib/path";
 import type { SentFile } from "@/common/shared-types";
 import { OpenPathMenu } from "@/renderer/features/external-apps/open-in-menu";
+import {
+  planOpener,
+  useFileRefHost,
+  type FileRefHost,
+} from "@/renderer/features/files/file-ref";
+import { useLocatedRef } from "./local-file-refs";
 import { sentFilePreview } from "./sent-file";
 import {
   ToolPreviewCard,
@@ -18,7 +24,7 @@ import {
  * with, and an "Open in…" control for a file that lives outside every workspace.
  * The control sits in the line at rest rather than appearing under the cursor;
  * hover is left to the preview card, which is the same card a Read or an Edit
- * opens. Nothing here reads the file until that hover means it.
+ * opens. The file's contents aren't read until that hover means it.
  */
 
 /** The file's own read, fetched on hover intent and kept for this row's life. */
@@ -41,6 +47,18 @@ function useSentFile(path: string, wanted: boolean) {
   return file;
 }
 
+function OpenLocatedMenu({ host, path }: { host: FileRefHost; path: string }) {
+  const loc = useLocatedRef(host, path);
+  if (loc === undefined) return null;
+  return (
+    <OpenPathMenu
+      path={path}
+      compact
+      onOpenInPlan={loc ? planOpener(host, loc) : undefined}
+    />
+  );
+}
+
 function FileRow({
   path,
   caption,
@@ -51,6 +69,7 @@ function FileRow({
   indented?: boolean;
 }) {
   const hover = useToolPreviewHover();
+  const host = useFileRefHost();
   const [wanted, setWanted] = useState(false);
   const file = useSentFile(path, wanted);
 
@@ -92,7 +111,11 @@ function FileRow({
           something that has since been deleted is a promise we can't keep. */}
       {file !== null && (
         <span className="shrink-0" data-find-skip="" data-anno-skip="">
-          <OpenPathMenu path={path} compact />
+          {host ? (
+            <OpenLocatedMenu host={host} path={path} />
+          ) : (
+            <OpenPathMenu path={path} compact />
+          )}
         </span>
       )}
       {preview &&

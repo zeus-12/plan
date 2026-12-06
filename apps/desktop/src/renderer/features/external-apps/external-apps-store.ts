@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useReducer, useSyncExternalStore } from "react";
+import planIcon from "@/renderer/assets/plan-icon.png?url";
 import { createPersistedValue } from "@/renderer/lib/external-value";
 import type { ExternalApp } from "@/common/shared-types";
 import {
@@ -22,6 +23,17 @@ import {
 export type OpenTarget =
   | { scope: "header"; isFolder: boolean }
   | { scope: "file"; path: string };
+
+export type OpenAddress =
+  | { path: string }
+  | { encoded: string; relPath: string | null; subPath: string };
+
+export const PLAN_APP: ExternalApp = {
+  id: "plan",
+  label: "Plan",
+  kind: "editor",
+  icon: planIcon,
+};
 
 const headerPick = createPersistedValue<string | null>(
   "plan.openInApp",
@@ -76,13 +88,52 @@ export function useExternalApps(): ExternalApp[] {
   );
 }
 
-const opensFolders = (app: ExternalApp) => app.kind !== "viewer";
+const viewerAnswers = new Map<string, readonly string[]>();
 
-/** The apps that can take this target: a viewer has nothing to show for a folder. */
-export function appsFor(list: ExternalApp[], target: OpenTarget) {
-  return target.scope === "header" && target.isFolder
-    ? list.filter(opensFolders)
-    : list;
+export function viewerIdsFor(address: OpenAddress): Promise<string[]> {
+  if ("path" in address) {
+    return window.electronAPI.viewersForPath(address.path);
+  }
+  if (address.relPath === null) return Promise.resolve([]);
+  return window.electronAPI.viewersForTarget(
+    address.encoded,
+    address.relPath,
+    address.subPath,
+  );
+}
+
+/** undefined until main has answered; the last answer for the same address shows at once. */
+export function useViewerIds(
+  address: OpenAddress,
+): readonly string[] | undefined {
+  const key = JSON.stringify(address);
+  const [, answered] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    let live = true;
+    viewerIdsFor(JSON.parse(key) as OpenAddress).then(
+      (ids) => {
+        if (viewerAnswers.get(key)?.join() === ids.join()) return;
+        viewerAnswers.set(key, ids);
+        if (live) answered();
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return viewerAnswers.get(key);
+}
+
+export function appsFor(
+  installed: readonly ExternalApp[],
+  viewerIds: readonly string[],
+  inPlan: boolean,
+): ExternalApp[] {
+  const external = installed.filter(
+    (a) => a.kind !== "viewer" || viewerIds.includes(a.id),
+  );
+  return inPlan ? [PLAN_APP, ...external] : external;
 }
 
 const BUILT_IN_FOR_MEDIA = {
@@ -91,37 +142,42 @@ const BUILT_IN_FOR_MEDIA = {
   audio: "quicktime",
 } as const;
 
-function firstEditor(list: ExternalApp[]) {
+function firstEditor(list: readonly ExternalApp[]) {
   return list.find((a) => a.kind === "editor") ?? list[0] ?? null;
 }
 
-/**
- * The app the primary button opens: the remembered pick when it is still
- * installed and can take the target, otherwise a built-in default — Preview for
- * images, QuickTime for video and audio, the first editor for everything else.
- * Null until main has answered, so callers can't act on an unconfirmed app.
- */
 export function resolveDefault(
-  list: ExternalApp[],
+  usable: readonly ExternalApp[],
   target: OpenTarget,
   header: string | null,
   byExtension: Record<string, string>,
 ): ExternalApp | null {
-  const usable = appsFor(list, target);
   const stored =
     target.scope === "header"
       ? header
       : byExtension[fileExtension(target.path) ?? NO_EXTENSION];
   const picked = usable.find((a) => a.id === stored);
   if (picked) return picked;
+  const plan = usable.find((a) => a.id === PLAN_APP.id);
+  if (plan) return plan;
   const media = target.scope === "file" ? mediaKind(target.path) : null;
-  const builtIn =
-    media && usable.find((a) => a.id === BUILT_IN_FOR_MEDIA[media]);
+  const builtIn = media
+    ? usable.find((a) => a.id === BUILT_IN_FOR_MEDIA[media])
+    : undefined;
   return builtIn ?? firstEditor(usable);
 }
 
-export function getDefaultExternalApp(target: OpenTarget): ExternalApp | null {
-  return resolveDefault(apps, target, headerPick.get(), extensionPicks.get());
+export async function defaultExternalApp(
+  target: OpenTarget,
+  address: OpenAddress,
+): Promise<ExternalApp | null> {
+  const [, viewerIds] = await Promise.all([load(), viewerIdsFor(address)]);
+  return resolveDefault(
+    appsFor(apps, viewerIds, false),
+    target,
+    headerPick.get(),
+    extensionPicks.get(),
+  );
 }
 
 function remember(target: OpenTarget, appId: string) {
@@ -133,15 +189,14 @@ function remember(target: OpenTarget, appId: string) {
   extensionPicks.set({ ...extensionPicks.get(), [ext]: appId });
 }
 
-/** The target's default app plus a setter that makes a pick sticky for it. */
 export function useDefaultExternalApp(
   target: OpenTarget,
+  usable: readonly ExternalApp[],
 ): [ExternalApp | null, (id: string) => void] {
-  const list = useExternalApps();
   const header = headerPick.useValue();
   const byExtension = extensionPicks.useValue();
   return [
-    resolveDefault(list, target, header, byExtension),
+    resolveDefault(usable, target, header, byExtension),
     (id) => remember(target, id),
   ];
 }

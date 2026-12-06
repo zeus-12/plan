@@ -56,6 +56,8 @@ import {
   listExternalApps,
   openInExternalApp,
   openPathInExternalApp,
+  viewersForPath,
+  viewersForTarget,
   resolveTargetPath,
 } from "@/main/app/external-apps";
 import type {
@@ -793,6 +795,9 @@ const invokeHandlers: {
     openInExternalApp(appId, encoded, relPath, subPath),
   "apps:resolvePath": (_e, encoded, relPath, subPath) =>
     resolveTargetPath(encoded, relPath, subPath),
+  "apps:viewersForTarget": (_e, encoded, relPath, subPath) =>
+    viewersForTarget(encoded, relPath, subPath),
+  "apps:viewersForPath": (_e, path) => viewersForPath(path),
   "apps:openPath": (_e, appId, path, line) =>
     openPathInExternalApp(appId, path, line ?? null),
 

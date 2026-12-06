@@ -482,6 +482,12 @@ export interface IpcInvokeContract {
     ];
     result: { ok: boolean; error?: string };
   };
+  /** Ids of the installed viewer apps the OS says open this file. */
+  "apps:viewersForTarget": {
+    args: [encoded: string, relPath: string, subPath?: string];
+    result: string[];
+  };
+  "apps:viewersForPath": { args: [path: string]; result: string[] };
   /** Absolute path for a target — backs the menu's "Copy path". */
   "apps:resolvePath": {
     args: [encoded: string, relPath: string | null, subPath?: string];
@@ -642,6 +648,8 @@ export const API_INVOKE = {
   openInExternalApp: "apps:open",
   openPathInExternalApp: "apps:openPath",
   resolveTargetPath: "apps:resolvePath",
+  viewersForTarget: "apps:viewersForTarget",
+  viewersForPath: "apps:viewersForPath",
 
   readScratch: "scratch:read",
   writeScratch: "scratch:write",

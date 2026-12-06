@@ -21,6 +21,7 @@ import {
   isLocalFileRef,
   locateFileRef,
   openFileRef,
+  planOpener,
   useFileRefHost,
   type FileRefHost,
 } from "@/renderer/features/files/file-ref";
@@ -116,7 +117,7 @@ const located = createExternalValues<FileRefLocation | null>();
 const locateAsks = new Map<string, number>();
 
 /** undefined until the disk has answered, null when no such file exists. The last answer shows at once and is checked again. */
-function useLocatedRef(host: FileRefHost, ref: string) {
+export function useLocatedRef(host: FileRefHost, ref: string) {
   const key = `${host.encoded}\n${ref}`;
   useEffect(() => {
     const ask = (locateAsks.get(key) ?? 0) + 1;
@@ -168,7 +169,12 @@ function FileLink({
       </a>
       <Skipped>
         <span className="mx-1.5 inline-flex align-[-0.3em]">
-          <OpenPathMenu path={loc.absPath} line={loc.line} compact />
+          <OpenPathMenu
+            path={loc.absPath}
+            line={loc.line}
+            compact
+            onOpenInPlan={planOpener(host, loc)}
+          />
         </span>
       </Skipped>
     </>
@@ -284,7 +290,11 @@ function LocalMedia({
           >
             {basename(loc.absPath)}
           </span>
-          <OpenPathMenu path={loc.absPath} compact />
+          <OpenPathMenu
+            path={loc.absPath}
+            compact
+            onOpenInPlan={planOpener(host, loc)}
+          />
         </span>
       </Skipped>
     </span>

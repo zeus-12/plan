@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import type { FileRefLocation } from "@/common/shared-types";
-import { getDefaultExternalApp } from "@/renderer/features/external-apps/external-apps-store";
+import { defaultExternalApp } from "@/renderer/features/external-apps/external-apps-store";
 import { pushToast } from "@/renderer/lib/toast-store";
 
 /** The workspace a file reference is read in, and how it opens a project file. */
@@ -42,24 +42,38 @@ export function fileUrl(absPath: string): string {
   return `file://${absPath.split("/").map(encodeURIComponent).join("/")}`;
 }
 
+/** Opens the file in Plan's own viewer; undefined when no workspace path reaches it. */
+export function planOpener(
+  host: FileRefHost,
+  loc: FileRefLocation,
+): (() => void) | undefined {
+  if (loc.kind !== "project") return undefined;
+  const { relPath, line, col } = loc;
+  return () => host.openInViewer(relPath, line, col);
+}
+
 /**
  * A project file opens in the file viewer at its line; a file outside every
  * workspace path opens in the app remembered for its extension.
  */
 export function openFileRef(host: FileRefHost, loc: FileRefLocation) {
-  if (loc.kind === "project") {
-    host.openInViewer(loc.relPath, loc.line, loc.col);
+  const inPlan = planOpener(host, loc);
+  if (inPlan) {
+    inPlan();
     return;
   }
-  const app = getDefaultExternalApp({ scope: "file", path: loc.absPath });
-  if (!app) {
-    pushToast({ title: "No app to open this file in." }, 4_000);
-    return;
-  }
-  void window.electronAPI
-    .openPathInExternalApp(app.id, loc.absPath, loc.line)
-    .then((r) => {
-      if (!r.ok)
-        pushToast({ title: r.error ?? "Could not open that app." }, 4_000);
-    });
+  const failed = (title: string) => pushToast({ title }, 4_000);
+  void defaultExternalApp(
+    { scope: "file", path: loc.absPath },
+    { path: loc.absPath },
+  )
+    .then((app) => {
+      if (!app) return failed("No app to open this file in.");
+      return window.electronAPI
+        .openPathInExternalApp(app.id, loc.absPath, loc.line)
+        .then((r) => {
+          if (!r.ok) failed(r.error ?? "Could not open that app.");
+        });
+    })
+    .catch(() => failed("Could not open that file."));
 }

@@ -10,9 +10,12 @@ import { createPortal } from "react-dom";
 import type { ExternalApp } from "@/common/shared-types";
 import { basename } from "@plan/shared/lib/path";
 import {
+  PLAN_APP,
   appsFor,
   useDefaultExternalApp,
   useExternalApps,
+  useViewerIds,
+  type OpenAddress,
   type OpenTarget,
 } from "./external-apps-store";
 import { cn } from "@plan/shared/lib/utils";
@@ -136,7 +139,9 @@ function placeMenu(
  */
 function AppSplitButton({
   target,
+  address,
   onOpen,
+  onOpenInPlan,
   onCopyPath,
   title,
   /** Row-sized rather than toolbar-sized. 20px is the ceiling: a transcript
@@ -145,13 +150,21 @@ function AppSplitButton({
   compact = false,
 }: {
   target: OpenTarget;
+  address: OpenAddress;
   onOpen: (appId: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Present when the workspace holds the file, so Plan's own viewer can show it. */
+  onOpenInPlan?: () => void;
   onCopyPath: () => Promise<string>;
   title: (app: ExternalApp) => string;
   compact?: boolean;
 }) {
-  const apps = appsFor(useExternalApps(), target);
-  const [defaultApp, setDefaultApp] = useDefaultExternalApp(target);
+  const viewerIds = useViewerIds(address);
+  const apps = appsFor(
+    useExternalApps(),
+    viewerIds ?? [],
+    onOpenInPlan !== undefined,
+  );
+  const [defaultApp, setDefaultApp] = useDefaultExternalApp(target, apps);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -165,11 +178,23 @@ function AppSplitButton({
   const openIn = useCallback(
     async (appId: string) => {
       setOpen(false);
-      setDefaultApp(appId);
+      if (appId === PLAN_APP.id && onOpenInPlan) {
+        onOpenInPlan();
+        setError(null);
+        return;
+      }
       const r = await onOpen(appId);
       setError(r.ok ? null : (r.error ?? "Could not open that app."));
     },
-    [onOpen, setDefaultApp],
+    [onOpen, onOpenInPlan],
+  );
+
+  const pick = useCallback(
+    (appId: string) => {
+      setDefaultApp(appId);
+      return openIn(appId);
+    },
+    [openIn, setDefaultApp],
   );
 
   const copyPath = useCallback(async () => {
@@ -236,7 +261,7 @@ function AppSplitButton({
       const index = Number(e.key) - 1;
       if (Number.isInteger(index) && index >= 0 && index < apps.length) {
         e.preventDefault();
-        void openIn(apps[index].id);
+        void pick(apps[index].id);
       }
     };
     document.addEventListener("pointerdown", onPointerDown);
@@ -245,9 +270,9 @@ function AppSplitButton({
       document.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, apps, openIn]);
+  }, [open, apps, pick]);
 
-  if (!defaultApp) return null;
+  if (!viewerIds || !defaultApp) return null;
 
   return (
     <div ref={rootRef} className="relative flex shrink-0 items-center">
@@ -293,7 +318,7 @@ function AppSplitButton({
             {apps.map((app, i) => (
               <button
                 key={app.id}
-                onClick={() => void openIn(app.id)}
+                onClick={() => void pick(app.id)}
                 className={cn(
                   "flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--bg-surface-hover)]",
                   app.id === defaultApp.id
@@ -341,6 +366,7 @@ export function OpenInMenu({ encoded, relPath = null, subPath = "" }: Props) {
   return (
     <AppSplitButton
       target={{ scope: "header", isFolder: relPath === null }}
+      address={{ encoded, relPath, subPath }}
       onOpen={(appId) =>
         window.electronAPI.openInExternalApp(appId, encoded, relPath, subPath)
       }
@@ -358,14 +384,18 @@ export function OpenPathMenu({
   path,
   line = null,
   compact = false,
+  onOpenInPlan,
 }: {
   path: string;
   line?: number | null;
   compact?: boolean;
+  onOpenInPlan?: () => void;
 }) {
   return (
     <AppSplitButton
       target={{ scope: "file", path }}
+      address={{ path }}
+      onOpenInPlan={onOpenInPlan}
       onOpen={(appId) =>
         window.electronAPI.openPathInExternalApp(appId, path, line)
       }

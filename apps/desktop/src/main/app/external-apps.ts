@@ -1,6 +1,6 @@
 import { execFile } from "child_process";
 import { mkdir, stat } from "fs/promises";
-import { dirname, join } from "path";
+import { dirname, extname, join } from "path";
 import { pathToFileURL } from "url";
 import type { ExternalApp, ExternalAppKind } from "@/common/shared-types";
 import { pathExists } from "@/main/fs/fs-util";
@@ -343,6 +343,81 @@ async function iconUrl(id: string, appPath: string): Promise<string | null> {
   }
 }
 
+const CLAIMS_SCRIPT = `
+ObjC.import("AppKit");
+function run(paths) {
+  const claims = {};
+  for (const path of paths) {
+    const apps = $.NSWorkspace.sharedWorkspace.URLsForApplicationsToOpenURL(
+      $.NSURL.fileURLWithPath(path),
+    );
+    const ids = [];
+    for (let i = 0; i < apps.count; i++) {
+      const bundle = $.NSBundle.bundleWithURL(apps.objectAtIndex(i));
+      if (!bundle.isNil()) ids.push(ObjC.unwrap(bundle.bundleIdentifier));
+    }
+    claims[path] = ids;
+  }
+  return JSON.stringify(claims);
+}`;
+
+type Claims = Record<string, string[]>;
+
+async function askClaims(paths: string[]): Promise<Claims | null> {
+  const r = await run("/usr/bin/osascript", [
+    "-l",
+    "JavaScript",
+    "-e",
+    CLAIMS_SCRIPT,
+    ...paths,
+  ]);
+  if (!r.ok) return null;
+  try {
+    return JSON.parse(r.stdout) as Claims;
+  } catch {
+    return null;
+  }
+}
+
+type ClaimAnswer = string[] | null;
+
+const claimed = new Map<
+  string,
+  { stamp: string; asked: Promise<ClaimAnswer> }
+>();
+let waiting: { path: string; answer: (ids: ClaimAnswer) => void }[] = [];
+let asking = false;
+
+async function drainWaiting() {
+  asking = true;
+  while (waiting.length > 0) {
+    const batch = waiting;
+    waiting = [];
+    const claims = await askClaims([...new Set(batch.map((w) => w.path))]);
+    for (const { path, answer } of batch) answer(claims?.[path] ?? null);
+  }
+  asking = false;
+}
+
+/** Bundle ids of the apps that open `path`; null when the OS didn't answer. `stamp` changes when the file does. */
+function claimingBundleIds(path: string, stamp: string): Promise<ClaimAnswer> {
+  const known = claimed.get(path);
+  if (known?.stamp === stamp) return known.asked;
+  const asked = new Promise<ClaimAnswer>((answer) => {
+    waiting.push({ path, answer });
+    if (!asking) void drainWaiting();
+  });
+  claimed.set(path, { stamp, asked });
+  void asked.then((ids) => {
+    if (ids === null && claimed.get(path)?.asked === asked)
+      claimed.delete(path);
+  });
+  return asked;
+}
+
+// Launch Services types these as MPEG transport streams, so media players claim TypeScript sources.
+const TYPESCRIPT_EXTENSIONS = new Set([".ts", ".mts"]);
+
 interface Resolved extends ExternalApp {
   bundleId: string;
   /** Absolute path to the in-bundle launcher, when the bundle ships one. */
@@ -432,6 +507,31 @@ async function isDirectory(path: string): Promise<boolean> {
   }
 }
 
+/** Ids of the installed viewers that open this file; null when the OS didn't answer. */
+async function confirmedViewers(path: string): Promise<string[] | null> {
+  if (TYPESCRIPT_EXTENSIONS.has(extname(path).toLowerCase())) return [];
+  const info = await stat(path).catch(() => null);
+  if (!info?.isFile()) return [];
+  const claims = await claimingBundleIds(path, `${info.mtimeMs}:${info.size}`);
+  if (!claims) return null;
+  return (await detect())
+    .filter((a) => a.kind === "viewer" && claims.includes(a.bundleId))
+    .map((a) => a.id);
+}
+
+export async function viewersForPath(path: string): Promise<string[]> {
+  if (process.platform !== "darwin") return [];
+  return (await confirmedViewers(path)) ?? [];
+}
+
+export async function viewersForTarget(
+  encoded: string,
+  relPath: string,
+  subPath = "",
+): Promise<string[]> {
+  return viewersForPath(await resolveTargetPath(encoded, relPath, subPath));
+}
+
 /**
  * Launch `target` in one app, with `root` as the project context an editor
  * should open around it.
@@ -448,6 +548,18 @@ async function launch(
   const dir = await isDirectory(target);
   if (dir && found.kind === "viewer") {
     return { ok: false, error: `${found.label} opens files, not folders.` };
+  }
+  if (found.kind === "viewer") {
+    const viewers = await confirmedViewers(target);
+    if (!viewers) {
+      return {
+        ok: false,
+        error: `Couldn't check whether ${found.label} opens this file.`,
+      };
+    }
+    if (!viewers.includes(found.id)) {
+      return { ok: false, error: `${found.label} can't open this file.` };
+    }
   }
   // A terminal opens a working directory, so a file target means its parent.
   const path = found.kind === "terminal" && !dir ? dirname(target) : target;
