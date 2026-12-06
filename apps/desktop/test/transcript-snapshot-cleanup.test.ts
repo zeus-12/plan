@@ -127,6 +127,7 @@ describe("transcript snapshot cleanup", () => {
       },
       messages: [],
       owner: new Map(),
+      compactions: new Map(),
     });
     const drop = cache.deleteSnapshots((p) => p === f);
     await Promise.all([save, drop]);

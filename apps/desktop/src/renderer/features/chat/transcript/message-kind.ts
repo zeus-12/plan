@@ -281,6 +281,7 @@ export function classifyMessage(m: ConversationMessage): MessageCategory {
     // TaskNotificationBlock) — categorized as "tool" so it doesn't count as a
     // turn change and pick up header spacing around it.
     else if (
+      m.compaction !== undefined ||
       isSystemMetaMessage(m) ||
       isTaskNotificationMessage(m) ||
       isLocalCommandOutputMessage(m) ||

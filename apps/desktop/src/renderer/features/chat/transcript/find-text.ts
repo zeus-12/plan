@@ -11,6 +11,7 @@ import {
   unwrapPastedContent,
 } from "./message-kind";
 import { formatPlanTime } from "./plan-versions";
+import { compactionMeta } from "./compaction";
 import { parseSendUserFile } from "./sent-file";
 import type { ToolRun } from "./tool-runs";
 import {
@@ -76,6 +77,13 @@ function partSegments(
 ): void {
   switch (part.kind) {
     case "text": {
+      if (message.compaction) {
+        if (message.parts.find((p) => p.kind === "text") !== part) return;
+        out.push("Compacted");
+        const meta = compactionMeta(message.compaction, message.timestamp);
+        if (meta) out.push(meta);
+        return;
+      }
       let segs = textPartSegments.get(part);
       if (!segs) {
         segs = textSegments(part.text, message);

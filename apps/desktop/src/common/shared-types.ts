@@ -51,6 +51,16 @@ export interface ConversationMessage {
   /** The API's `stop_reason` for the response this assistant line belongs to.
    *  Anything but "tool_use" means the line is part of the turn's final reply. */
   stopReason?: string;
+  /** Present only on the summary Claude Code writes when it compacts the
+   *  context (`isCompactSummary`); the text parts are that summary. */
+  compaction?: Compaction;
+}
+
+/** From the `compact_boundary` line the summary hangs off; null when that line
+ *  is missing or doesn't carry the field. */
+export interface Compaction {
+  trigger: "auto" | "manual" | null;
+  preTokens: number | null;
 }
 
 export interface SessionMeta {

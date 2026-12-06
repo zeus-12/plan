@@ -62,6 +62,7 @@ describe("find text cache", () => {
       },
       messages: [],
       owner: new Map(),
+      compactions: new Map(),
     });
     for (let i = 0; i < 45; i++) {
       const path = `/p/small-${i}.jsonl`;

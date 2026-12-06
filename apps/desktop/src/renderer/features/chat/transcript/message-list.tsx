@@ -61,6 +61,8 @@ import {
   type TaskNotification,
 } from "./message-kind";
 import { InterruptedRow } from "./interrupted-row";
+import { CompactionDivider } from "./compaction-divider";
+import { toggleUnlessSelecting } from "./toggle-unless-selecting";
 import { AskQuestionCard } from "./ask-question-card";
 import { parseAskInput } from "./ask-question";
 import { PlanCard } from "./plan-card";
@@ -260,16 +262,6 @@ function coverForSpanPart(
 interface EditingAnn {
   annotation: ChatAnnotation;
   pos: { top: number; left: number };
-}
-
-/** A disclosure toggle that no-ops while text is being drag-selected across it —
- *  the mouseup that ends a selection gesture also fires `click`, and expanding a
- *  block mid-selection is never what the user meant. */
-function toggleUnlessSelecting(toggle: () => void): () => void {
-  return () => {
-    if (window.getSelection()?.isCollapsed === false) return;
-    toggle();
-  };
 }
 
 function ToolInputCode({ input }: { input: unknown }) {
@@ -1300,6 +1292,17 @@ export function renderPartContent({
 }: MessagePartViewProps): React.ReactNode {
   switch (part.kind) {
     case "text": {
+      if (message.compaction) {
+        const texts = message.parts.filter((p) => p.kind === "text");
+        if (texts[0] !== part) return null;
+        return (
+          <CompactionDivider
+            compaction={message.compaction}
+            timestamp={message.timestamp}
+            summary={texts.map((p) => p.text).join("\n\n")}
+          />
+        );
+      }
       const imgPaths = imageOnlyPaths(part.text);
       if (imgPaths) {
         const all: string[] = [];

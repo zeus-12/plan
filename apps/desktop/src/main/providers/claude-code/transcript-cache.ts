@@ -13,7 +13,7 @@ import {
 import { join } from "path";
 import { deserialize, serialize } from "v8";
 import { PLAN_DIR } from "@/main/store/plan-config";
-import type { ConversationMessage } from "@/common/shared-types";
+import type { Compaction, ConversationMessage } from "@/common/shared-types";
 
 const DIR = join(PLAN_DIR, "cache", "transcripts");
 export const MIN_SNAPSHOT_BYTES = 1024 * 1024;
@@ -48,6 +48,7 @@ export interface TranscriptSnapshot {
   };
   messages: ConversationMessage[];
   owner: Map<string, string>;
+  compactions: Map<string, Compaction>;
 }
 
 // A chat's cache files share an id, sha1(source path): `<id>.bin` (parsed

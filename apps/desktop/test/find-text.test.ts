@@ -131,6 +131,18 @@ function syntheticCorpus(): ConversationMessage[] {
       tool("s2", "SendUserFile", { files: ["/a/x.png", "/a/y.png"] }),
     ]),
     msg("user", [text("/Users/x/Desktop/shot.png")]),
+    msg(
+      "user",
+      [
+        text(
+          "Continued.\n<system-reminder>x</system-reminder>\nSummary:\n1. **a**",
+        ),
+      ],
+      { compaction: { trigger: "auto", preTokens: 232558 } },
+    ),
+    msg("user", [text("Continued.")], {
+      compaction: { trigger: null, preTokens: null },
+    }),
   ];
 }
 

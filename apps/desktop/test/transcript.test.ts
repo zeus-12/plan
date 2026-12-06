@@ -359,3 +359,44 @@ describe("parseSessionJsonl mid-turn messages", () => {
     expect(meta.messageCount).toBe(6);
   });
 });
+
+describe("parseSessionJsonl compaction", () => {
+  const boundary = (meta: unknown) =>
+    JSON.stringify({
+      type: "system",
+      subtype: "compact_boundary",
+      uuid: "b-1",
+      parentUuid: null,
+      timestamp: ts(2),
+      compactMetadata: meta,
+    }) + "\n";
+  const summary = (parentUuid: string) =>
+    JSON.stringify({
+      type: "user",
+      uuid: "s-1",
+      parentUuid,
+      isCompactSummary: true,
+      isVisibleInTranscriptOnly: true,
+      timestamp: ts(2),
+      message: { content: "This session is being continued…\nSummary:\n1. x" },
+    }) + "\n";
+
+  it("attaches the boundary's trigger and token count to the summary", () => {
+    const raw =
+      userLine(1, "hi") +
+      boundary({ trigger: "auto", preTokens: 232558, durationMs: 33858 }) +
+      summary("b-1") +
+      userLine(3, "next");
+    const { messages } = parseSessionJsonl(raw, "/x.jsonl");
+    expect(messages.map((m) => m.compaction)).toEqual([
+      undefined,
+      { trigger: "auto", preTokens: 232558 },
+      undefined,
+    ]);
+  });
+
+  it("marks a summary whose boundary is missing, without inventing its metadata", () => {
+    const { messages } = parseSessionJsonl(summary("gone"), "/x.jsonl");
+    expect(messages[0].compaction).toEqual({ trigger: null, preTokens: null });
+  });
+});

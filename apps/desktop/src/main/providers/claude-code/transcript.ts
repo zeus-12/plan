@@ -11,6 +11,7 @@ import {
   saveSnapshot,
 } from "./transcript-cache";
 import type {
+  Compaction,
   MessagePart,
   ConversationMessage,
   ParsedSession,
@@ -250,6 +251,9 @@ interface SessionFold {
   tools: Map<string, string>;
   // Every result per call id: a resumed or replayed call can repeat an id.
   results: Map<string, ToolResultPart[]>;
+  /** `compact_boundary` uuid → its metadata, for the summary line that names
+   *  it as parent. */
+  compactions: Map<string, Compaction>;
 }
 
 function freshSessionFold(): SessionFold {
@@ -259,6 +263,7 @@ function freshSessionFold(): SessionFold {
     owner: new Map(),
     tools: new Map(),
     results: new Map(),
+    compactions: new Map(),
   };
 }
 
@@ -324,8 +329,17 @@ function applySessionLine(fold: SessionFold, line: string): void {
   applyMetaFields(fold.fields, obj);
   const uuid = typeof obj.uuid === "string" ? obj.uuid : "";
   const parentUuid = typeof obj.parentUuid === "string" ? obj.parentUuid : "";
+  if (uuid && obj.type === "system" && obj.subtype === "compact_boundary")
+    fold.compactions.set(uuid, compactionOf(obj.compactMetadata));
   const parentOwner = fold.owner.get(parentUuid) ?? null;
-  const message = parseMessageLine(obj, parentOwner);
+  const parsed = parseMessageLine(obj, parentOwner);
+  const message =
+    parsed && obj.isCompactSummary === true
+      ? {
+          ...parsed,
+          compaction: fold.compactions.get(parentUuid) ?? compactionOf(null),
+        }
+      : parsed;
   if (uuid) {
     if (message) fold.owner.set(uuid, uuid);
     else if (parentOwner) fold.owner.set(uuid, parentOwner);
@@ -334,6 +348,14 @@ function applySessionLine(fold: SessionFold, line: string): void {
     fold.messages.push(message);
     indexParts(fold, message);
   }
+}
+
+function compactionOf(meta: unknown): Compaction {
+  const m = (meta ?? {}) as { trigger?: unknown; preTokens?: unknown };
+  return {
+    trigger: m.trigger === "auto" || m.trigger === "manual" ? m.trigger : null,
+    preTokens: typeof m.preTokens === "number" ? m.preTokens : null,
+  };
 }
 
 function packageSession(fold: SessionFold, filePath: string): ParsedSession {
@@ -596,7 +618,12 @@ async function restoreTranscript(
       leftover: "",
       tail: Buffer.from(snap.tail),
     },
-    fold: restoredFold(snap.fields, snap.messages, snap.owner),
+    fold: restoredFold(
+      snap.fields,
+      snap.messages,
+      snap.owner,
+      snap.compactions,
+    ),
     gen: nextGen++,
   };
 }
@@ -605,8 +632,15 @@ function restoredFold(
   fields: MetaFields,
   messages: ConversationMessage[],
   owner: Map<string, string>,
+  compactions: Map<string, Compaction>,
 ): SessionFold {
-  const fold: SessionFold = { ...freshSessionFold(), fields, messages, owner };
+  const fold: SessionFold = {
+    ...freshSessionFold(),
+    fields,
+    messages,
+    owner,
+    compactions,
+  };
   for (const m of messages) indexParts(fold, m);
   return fold;
 }
@@ -643,6 +677,7 @@ function scheduleSnapshot(filePath: string): void {
         fields: fold.fields,
         messages: fold.messages,
         owner: fold.owner,
+        compactions: fold.compactions,
       });
     }, SNAPSHOT_DELAY_MS),
   );
