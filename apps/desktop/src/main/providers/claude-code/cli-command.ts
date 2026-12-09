@@ -7,10 +7,17 @@ export function claudeStartCommand(opts: {
   sessionId: string;
   autoMode: boolean;
   focusView: boolean;
+  disableAllHooks: boolean;
 }): string {
+  const settings: Record<string, unknown> = {
+    ...(opts.focusView ? { viewMode: "focus" } : {}),
+    ...(opts.disableAllHooks ? { disableAllHooks: true } : {}),
+  };
   const flags =
     (opts.autoMode ? " --permission-mode auto" : "") +
-    (opts.focusView ? ` --settings '{"viewMode":"focus"}'` : "");
+    (Object.keys(settings).length > 0
+      ? ` --settings ${shellQuote(JSON.stringify(settings))}`
+      : "");
   const transcript = shellQuote(sessionFilePath(opts.encoded, opts.sessionId));
   return (
     `export CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1 && ` +

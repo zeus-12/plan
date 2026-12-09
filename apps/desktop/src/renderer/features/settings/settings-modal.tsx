@@ -22,6 +22,7 @@ import {
   useChatEngines,
 } from "@/renderer/features/chat/session/chat-engine-settings";
 import type { ChatEngineId } from "@/common/chat-engines";
+import { useDisableAllHooks } from "@/renderer/features/chat/session/hooks-settings";
 import { useAutoContinueEnabled } from "@/renderer/features/chat/session/auto-continue-settings";
 import { useShowChats } from "@/renderer/features/chat/chat-visibility-settings";
 import { useCtrlTabAcrossChats } from "@/renderer/features/workspace/chat-switcher-setting";
@@ -57,6 +58,7 @@ export function SettingsModal({ open, onClose, onShowShortcuts }: Props) {
   const [chatEngine, setChatEngine] = useChatEngineId();
   const [autoMode, setAutoMode] = useAutoModeEnabled();
   const [autoContinue, setAutoContinue] = useAutoContinueEnabled();
+  const [disableAllHooks, setDisableAllHooks] = useDisableAllHooks();
   const [prose, setProse] = useTranscriptPrefs();
   const [debugMode, setDebugMode] = useDebugMode();
   const [showChats, setShowChats] = useShowChats();
@@ -348,6 +350,27 @@ export function SettingsModal({ open, onClose, onShowShortcuts }: Props) {
                 <Switch
                   checked={autoContinue}
                   onCheckedChange={setAutoContinue}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-col">
+                  <span className="text-[12px] text-[var(--text)]">
+                    Disable all hooks
+                  </span>
+                  <span className="text-[11px] text-[var(--text-tertiary)]">
+                    Sessions start with{" "}
+                    <code className="font-[family-name:var(--font-mono)] text-[10px]">
+                      disableAllHooks
+                    </code>
+                    , so no user, project or plugin hook runs. Applies when a
+                    chat&rsquo;s terminal next starts.
+                  </span>
+                </div>
+                <Switch
+                  aria-label="Disable all hooks"
+                  checked={disableAllHooks}
+                  onCheckedChange={setDisableAllHooks}
                 />
               </div>
             </section>

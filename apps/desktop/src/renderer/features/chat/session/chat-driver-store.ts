@@ -63,6 +63,7 @@ export function startChat(
     sessionId: string;
     autoMode: boolean;
     focusView: boolean;
+    disableAllHooks: boolean;
   },
 ): Promise<StartChatResult> {
   const inFlight = pending.get(chatId);

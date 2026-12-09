@@ -6,6 +6,7 @@ import { useChatWorking } from "@/renderer/features/sessions/session-activity-st
 import { useSessionNeedsApproval } from "@/renderer/features/sessions/session-approval-store";
 import { useAutoModeEnabled } from "./auto-mode-settings";
 import { useChatFocusView } from "../chat-view-settings";
+import { useDisableAllHooks } from "./hooks-settings";
 import {
   capabilitiesFor,
   useChatEngineCapabilities,
@@ -63,6 +64,7 @@ export function useChatSession(opts: {
   } = opts;
   const [globalAutoMode] = useAutoModeEnabled();
   const [focusView] = useChatFocusView();
+  const [disableAllHooks] = useDisableAllHooks();
 
   // The selected chat's id, and whether anything is driving it. The dock (⌘J)
   // mirrors exactly this — it is never a plain shell.
@@ -102,6 +104,7 @@ export function useChatSession(opts: {
         sessionId: sid,
         autoMode: globalAutoMode,
         focusView,
+        disableAllHooks,
       });
       if (res.error) {
         pushToast({
@@ -115,7 +118,7 @@ export function useChatSession(opts: {
       ensureOpened(tid);
       return true;
     },
-    [encoded, globalAutoMode, focusView, ensureOpened],
+    [encoded, globalAutoMode, focusView, disableAllHooks, ensureOpened],
   );
 
   /** `startChatFor` the currently selected session. */

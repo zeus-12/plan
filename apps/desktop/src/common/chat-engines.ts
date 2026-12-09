@@ -122,6 +122,8 @@ export interface StartChatOptions {
   /** Tell Claude the reader sees only its final message per turn (Claude
    *  Code's focus view), so that message is written to stand on its own. */
   focusView: boolean;
+  /** Start Claude with every hook off (`disableAllHooks`). */
+  disableAllHooks: boolean;
   /** Engine to start with. Ignored when the chat is already being driven. */
   engine: ChatEngineId;
 }
