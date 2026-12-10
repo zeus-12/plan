@@ -2,3 +2,10 @@ packages:
   - "shared"
   - "apps/*"
   - "skills/*"
+allowBuilds:
+  electron: true
+  electron-winstaller: false
+  esbuild: false
+  node-pty: true
+  sharp: false
+  unrs-resolver: false

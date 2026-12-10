@@ -15,11 +15,5 @@
     "release": "bash scripts/release.sh",
     "bump-cask": "bash scripts/bump-cask.sh",
     "test": "npm --prefix apps/desktop run test"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "electron",
-      "node-pty"
-    ]
   }
 }
