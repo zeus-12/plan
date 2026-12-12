@@ -218,7 +218,8 @@ textarea {
  * the card, so the divider curves into the top corners instead of a straight
  * sidebar border clashing with a separate top line (which left a notch at the
  * corner). The flanking sidebars drop their content-facing border (below) so it
- * isn't doubled. `overflow: hidden` clips the header to the rounded shape.
+ * isn't doubled. The header rounds itself to fit: clipping the whole card to
+ * the rounded shape (`overflow: hidden`) costs a card-sized GPU surface.
  */
 .content-card {
   background: var(--bg);
@@ -226,7 +227,10 @@ textarea {
   border-bottom: 0;
   border-top-left-radius: 12px;
   border-top-right-radius: 12px;
-  overflow: hidden;
+}
+.content-card > :first-child {
+  border-top-left-radius: 11px;
+  border-top-right-radius: 11px;
 }
 
 /* Hand the divider to .content-card (above) so it can round at the top. */

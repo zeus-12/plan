@@ -2955,12 +2955,10 @@ export const MessageList = memo(function MessageList({
                 )}
               </div>
             </div>
-            {/* Blur-fade where messages scroll up under the composer. Deliberately
-          faint — a thin strip with a light blur that the mask ramps out to
-          nothing, so the last line dissolves instead of sitting under a fog
-          band. pointer-events-none so it never blocks scrolling/selection. */}
+            {/* Fade where messages scroll up under the composer. No backdrop
+          blur: one blurred strip costs a set of full-size GPU surfaces. */}
             <div
-              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-4 backdrop-blur-[1px]"
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-4"
               style={{
                 background: "linear-gradient(to top, var(--bg), transparent)",
                 WebkitMaskImage: "linear-gradient(to top, black, transparent)",

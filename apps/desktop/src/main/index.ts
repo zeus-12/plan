@@ -10,6 +10,7 @@ import {
 import { join } from "path";
 import { tmpdir } from "os";
 import { randomUUID } from "crypto";
+import { setFlagsFromString } from "v8";
 import { writeFile } from "fs/promises";
 import {
   listProjectEncodeds,
@@ -194,6 +195,10 @@ import {
   getWorktreeRecord,
   setWorktreeName,
 } from "@/main/worktrees/worktrees-store";
+
+// An idle main process never runs a collection on its own, so the garbage from
+// parsing transcripts (hundreds of MB at launch) stayed resident until quit.
+setFlagsFromString("--optimize-for-size");
 
 const isMac = process.platform === "darwin";
 

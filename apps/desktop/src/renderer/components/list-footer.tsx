@@ -28,10 +28,8 @@ export function ListFooter({
       className="relative flex shrink-0 items-center gap-1.5 px-2.5 pb-2.5"
       style={{ background: PANEL }}
     >
-      {/* 1px of blur, not a frosting: the job is to soften where the rows are
-          cut off, not to push them behind glass. */}
       <div
-        className="pointer-events-none absolute inset-x-0 -top-4 h-4 backdrop-blur-[1px]"
+        className="pointer-events-none absolute inset-x-0 -top-4 h-4"
         style={{
           background: `linear-gradient(to top, ${PANEL}, transparent)`,
           maskImage: "linear-gradient(to top, black, transparent)",
