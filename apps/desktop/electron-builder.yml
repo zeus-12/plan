@@ -14,8 +14,13 @@ files:
 extraResources:
   - from: native/trackpad-swipe/build/trackpad_swipe.node
     to: trackpad_swipe.node
+# A stable signing identity keeps macOS privacy grants (Screen Recording, Accessibility)
+# across updates; ad-hoc signatures are keyed by build hash, so every release lost them.
+forceCodeSigning: true
 mac:
   icon: build/icon.icns
+  identity: Plan Signing
+  hardenedRuntime: false
   target:
     - dmg
   category: public.app-category.developer-tools
