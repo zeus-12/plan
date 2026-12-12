@@ -2494,12 +2494,24 @@ function ProjectWorkspaceImpl({
                       sub: "Chat",
                       divider: hasOpenTabs && e.id === firstSessionSwitcherId,
                       dividerLabel: "Recent chats",
+                      status: {
+                        chatId: chatTerminalId(project.encoded, e.sessionId),
+                      },
                     };
                   }
                   const t = e.tab;
                   return {
                     key: e.id,
                     label: titleForTab(t),
+                    status:
+                      t.kind === "chat"
+                        ? {
+                            chatId: chatTerminalId(
+                              project.encoded,
+                              t.sessionId,
+                            ),
+                          }
+                        : undefined,
                     sub:
                       t.kind === "chat"
                         ? "Chat"

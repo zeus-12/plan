@@ -215,6 +215,7 @@ export function ChatSwitcher({
           ? `${i.projectName} · ${i.worktreeName}`
           : i.projectName,
         worktree: i.worktreeName !== null,
+        status: { chatId: i.id },
       }))}
     />
   );

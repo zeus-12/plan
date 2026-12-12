@@ -1,7 +1,22 @@
 import { useEffect, useRef } from "react";
 import { GitBranch } from "lucide-react";
 import { cn } from "@plan/shared/lib/utils";
+import {
+  useChatWorking,
+  useWorkingEncodedSet,
+} from "@/renderer/features/sessions/session-activity-store";
+import {
+  useApprovalEncodedSet,
+  useSessionNeedsApproval,
+} from "@/renderer/features/sessions/session-approval-store";
+import {
+  useSessionHasUnread,
+  useUnreadEncodedSet,
+} from "@/renderer/features/sessions/unread-response-store";
+import { StatusDots } from "@/renderer/features/sessions/status-dots";
 import { switcherCommit, switcherHover } from "./use-tab-switcher";
+
+export type SwitcherStatus = { chatId: string } | { encoded: string };
 
 export interface SwitcherItem {
   key: string;
@@ -13,6 +28,8 @@ export interface SwitcherItem {
   dividerLabel?: string;
   /** A worktree row gets a branch glyph, distinguishing it from a project. */
   worktree?: boolean;
+  /** Whose live status dots to show at the row's right end. */
+  status?: SwitcherStatus;
 }
 
 interface Props {
@@ -86,7 +103,7 @@ export function SwitcherOverlay({ title, items, index }: Props) {
                       )}
                     />
                   )}
-                  <div className="flex min-w-0 flex-col">
+                  <div className="flex min-w-0 flex-1 flex-col">
                     <span
                       className={cn(
                         "truncate font-[family-name:var(--font-mono)] text-[12px]",
@@ -108,6 +125,12 @@ export function SwitcherOverlay({ title, items, index }: Props) {
                       </span>
                     )}
                   </div>
+                  {item.status &&
+                    ("chatId" in item.status ? (
+                      <ChatStatus id={item.status.chatId} />
+                    ) : (
+                      <LocationStatus encoded={item.status.encoded} />
+                    ))}
                 </div>
               </div>
             );
@@ -116,4 +139,26 @@ export function SwitcherOverlay({ title, items, index }: Props) {
       </div>
     </div>
   );
+}
+
+function ChatStatus({ id }: { id: string }) {
+  const approval = useSessionNeedsApproval(id);
+  const unread = useSessionHasUnread(id);
+  const working = useChatWorking(id);
+  // Same precedence as a sidebar chat row: a parked menu still repaints, so
+  // working reads true too, but only "waiting on you" is actionable.
+  return (
+    <StatusDots
+      approval={approval}
+      unread={unread}
+      working={working && !approval}
+    />
+  );
+}
+
+function LocationStatus({ encoded }: { encoded: string }) {
+  const approval = useApprovalEncodedSet().has(encoded);
+  const unread = useUnreadEncodedSet().has(encoded);
+  const working = useWorkingEncodedSet().has(encoded);
+  return <StatusDots approval={approval} unread={unread} working={working} />;
 }

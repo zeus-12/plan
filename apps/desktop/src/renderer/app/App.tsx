@@ -816,6 +816,7 @@ function Shell() {
     const out: {
       id: string;
       key: string;
+      encoded: string;
       projectEncoded: string;
       worktreeId: string | null;
       label: string;
@@ -826,6 +827,7 @@ function Shell() {
       out.push({
         id: switchTargetId(p.encoded, null),
         key: p.encoded,
+        encoded: p.encoded,
         projectEncoded: p.encoded,
         worktreeId: null,
         label: lastSegment(p.cwd),
@@ -836,6 +838,7 @@ function Shell() {
         out.push({
           id: switchTargetId(p.encoded, w.id),
           key: w.id,
+          encoded: w.encoded,
           projectEncoded: p.encoded,
           worktreeId: w.id,
           label: w.name,
@@ -1097,6 +1100,7 @@ function Shell() {
             label: t.label,
             sub: t.sub,
             worktree: t.worktree,
+            status: { encoded: t.encoded },
           }))}
         />
       )}
