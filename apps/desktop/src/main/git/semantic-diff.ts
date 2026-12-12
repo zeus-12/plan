@@ -1,5 +1,5 @@
-import type { Worker } from "node:worker_threads";
-import createSemanticWorker from "./semantic-worker?nodeWorker";
+import { utilityProcess, type UtilityProcess } from "electron";
+import semanticWorkerPath from "./semantic-worker?modulePath";
 import { getFileView } from "@/main/fs/file-contents";
 import type {
   SemanticReport,
@@ -21,9 +21,8 @@ interface Job {
   oldText: string;
   newText: string;
   waiters: Waiter[];
-  worker?: Worker;
+  worker?: UtilityProcess;
   timedOut?: boolean;
-  error?: Error;
 }
 
 interface Cached {
@@ -32,7 +31,7 @@ interface Cached {
   report: SemanticReport;
 }
 
-let worker: Worker | null = null;
+let worker: UtilityProcess | null = null;
 let seq = 0;
 let running: Job | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -63,14 +62,15 @@ function finish(job: Job, outcome: SemanticReport | Error): void {
   pump();
 }
 
-function spawn(): Worker {
-  const w = createSemanticWorker({});
+// A separate process, not a worker thread: V8 aborts the whole process when a
+// grammar's wasm runs it out of memory (tree-sitter-swift does).
+function spawn(): UtilityProcess {
+  const w = utilityProcess.fork(semanticWorkerPath, [], {
+    serviceName: "Plan Semantic Diff",
+  });
   w.on("message", (res: SemanticWorkerResponse) => {
     if (running?.worker !== w || res.id !== running.id) return;
     finish(running, res.ok ? res.report : new Error(res.error));
-  });
-  w.on("error", (err) => {
-    if (running?.worker === w) running.error = err;
   });
   w.on("exit", (code) => {
     if (worker === w) worker = null;
@@ -82,7 +82,7 @@ function spawn(): Worker {
         ? new Error(
             `Stopped after ${SEMANTIC_TIMEOUT_MS / 1000} s without a result`,
           )
-        : (job.error ?? new Error(`semantic diff worker exited (${code})`)),
+        : new Error(`semantic diff worker exited (${code})`),
     );
   });
   return w;
@@ -99,7 +99,7 @@ function pump(): void {
   timer = setTimeout(() => {
     job.timedOut = true;
     if (worker === w) worker = null;
-    void w.terminate();
+    w.kill();
   }, SEMANTIC_TIMEOUT_MS);
   w.postMessage({
     id: job.id,

@@ -1,4 +1,3 @@
-import { parentPort } from "node:worker_threads";
 import type {
   SemanticReport,
   SemanticWorkerRequest,
@@ -10,12 +9,17 @@ type SemJiff = typeof import("@plannotator/sem-jiff");
 let engine: Promise<SemJiff> | null = null;
 const loadEngine = () => (engine ??= import("@plannotator/sem-jiff"));
 
+// tree-sitter-swift's wasm runs V8 out of memory once it is optimised (~2.4 GB),
+// which aborts this process a few seconds after the report is sent.
+const CRASHING_GRAMMAR = "swift";
+
 async function run(req: SemanticWorkerRequest): Promise<SemanticReport> {
   const { path, oldText, newText } = req;
   const started = performance.now();
   const lineMoves = computeLineMoves(oldText, newText);
   const sem = await loadEngine();
-  const language = sem.languageForPath(path) ?? null;
+  const detected = sem.languageForPath(path) ?? null;
+  const language = detected === CRASHING_GRAMMAR ? null : detected;
   const base = {
     path,
     language,
@@ -55,7 +59,8 @@ async function run(req: SemanticWorkerRequest): Promise<SemanticReport> {
   };
 }
 
-parentPort?.on("message", async (req: SemanticWorkerRequest) => {
+process.parentPort.on("message", async ({ data }) => {
+  const req = data as SemanticWorkerRequest;
   let reply: SemanticWorkerResponse;
   try {
     reply = { id: req.id, ok: true, report: await run(req) };
@@ -66,5 +71,5 @@ parentPort?.on("message", async (req: SemanticWorkerRequest) => {
       error: err instanceof Error ? (err.stack ?? err.message) : String(err),
     };
   }
-  parentPort?.postMessage(reply);
+  process.parentPort.postMessage(reply);
 });
