@@ -5,6 +5,11 @@ import { cn } from "@plan/shared/lib/utils";
 const COORDS = [10, 28, 46] as const;
 const N = COORDS.length;
 
+// The cells left lit while the animation is held: the bottom row and the first
+// cell of the row above, a frame the fill passes through.
+const restsLit = (row: number, col: number) =>
+  row === N - 1 || (row === N - 2 && col === 0);
+
 /**
  * Animated "compile" indicator shown next to a session/tab while its agent is
  * working — a grid whose columns fill bottom-up then release together.
@@ -34,7 +39,7 @@ export function WorkingIcon({ className }: { className?: string }) {
         COORDS.map((x, col) => (
           <circle
             key={`l${row}${col}`}
-            className="lit"
+            className={restsLit(row, col) ? "lit rest" : "lit"}
             cx={x}
             cy={y}
             r={5}

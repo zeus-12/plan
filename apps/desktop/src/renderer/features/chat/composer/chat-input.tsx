@@ -433,7 +433,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput(
           onClick={onBlocked}
           className="mx-auto mb-2 flex w-full max-w-[820px] items-center gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 px-2.5 py-1.5 text-left font-[family-name:var(--font-mono)] text-[11px] text-amber-600 transition-colors hover:bg-amber-500/15 dark:text-amber-400"
         >
-          <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-500" />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
           <span>
             Claude may be on a menu (no text box) — respond in the terminal, not
             here.

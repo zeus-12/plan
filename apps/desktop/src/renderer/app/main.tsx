@@ -5,6 +5,7 @@ import { FoldEngineProvider } from "@plan/shared/code-folding";
 import App from "./App";
 import { treeSitterFoldEngine } from "@/renderer/code-folding";
 import { THEMES } from "@/renderer/features/settings/themes";
+import { installInactiveMotionPause } from "./inactive-motion";
 import { installTightSelectionMirror } from "./live-selection-mirror";
 import "../globals.css";
 
@@ -12,6 +13,7 @@ import "../globals.css";
 // surfaces — one document-level listener, see the module for why it's a
 // singleton.
 installTightSelectionMirror();
+installInactiveMotionPause();
 
 // Desktop uses the tree-sitter fold engine ("preset"); the web app falls back to
 // the default indentation engine. To remove the preset entirely: delete the

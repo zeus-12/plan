@@ -247,14 +247,14 @@ const CHAT_STATUS: Record<ChatStatus, { dot: string; label: string }> = {
     label: "Connect this chat to Claude",
   },
   needsInput: {
-    dot: "animate-pulse bg-amber-500",
+    dot: "bg-amber-500",
     label: "Claude may be waiting on a menu selection",
   },
   terminal: {
     dot: "bg-[var(--text-tertiary)]",
     label: "Terminal is open — no Claude process detected",
   },
-  working: { dot: "animate-pulse bg-emerald-500", label: "Claude is working" },
+  working: { dot: "bg-emerald-500", label: "Claude is working" },
   idle: { dot: "bg-emerald-500", label: "Claude is connected and idle" },
 };
 

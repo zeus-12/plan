@@ -154,6 +154,23 @@ textarea {
 }
 
 /*
+ * A running animation makes Chromium redraw the window on every display
+ * refresh, so the looping ones are replaced by a still frame while the window
+ * isn't focused. Unlayered, so these beat the animation and text utilities.
+ */
+:root[data-window-inactive]
+  :is(.animate-pulse, .animate-spin, .animate-bounce, .compile-icon .lit) {
+  animation: none;
+}
+:root[data-window-inactive] .compile-icon .lit.rest {
+  opacity: 1;
+}
+:root[data-window-inactive] .text-shimmer {
+  animation: none;
+  color: var(--shimmer-base, var(--text-tertiary));
+}
+
+/*
  * Terminal (xterm 6) scrollbar. xterm stacks two vertical scrollbars over the
  * terminal:
  *   1. the legacy `.xterm-viewport`, which has `overflow-y: scroll` but no

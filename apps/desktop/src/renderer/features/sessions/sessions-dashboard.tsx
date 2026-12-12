@@ -179,9 +179,7 @@ function SessionRow({
       <span
         className={cn(
           "h-1.5 w-1.5 shrink-0 rounded-full",
-          working
-            ? "animate-pulse bg-emerald-500"
-            : "bg-[var(--text-tertiary)]",
+          working ? "bg-emerald-500" : "bg-[var(--text-tertiary)]",
         )}
         title={working ? "Working" : "Idle"}
       />
