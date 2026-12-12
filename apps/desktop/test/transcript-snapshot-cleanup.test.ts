@@ -47,8 +47,9 @@ async function flushIo(): Promise<void> {
 }
 
 async function untilSnapshots(count: number): Promise<void> {
-  await vi.advanceTimersByTimeAsync(2500);
-  for (let i = 0; i < 200; i++) {
+  await vi.advanceTimersByTimeAsync(5500);
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
     if (snapshotNames().filter((x) => x.endsWith(".bin")).length === count)
       return;
     await new Promise((r) => setImmediate(r));
@@ -105,7 +106,7 @@ describe("transcript snapshot cleanup", () => {
     await writeFile(f, bigLog());
     await transcript.readSessionDelta(f);
     await transcript.dropTranscripts((p) => p === f);
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(6000);
     await flushIo();
     expect(snapshotNames()).toEqual([]);
   });
@@ -145,7 +146,7 @@ describe("transcript snapshot cleanup", () => {
     const delta = await read;
     await drop;
     expect(delta.total).toBeGreaterThan(0);
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(6000);
     await flushIo();
     expect(snapshotNames()).toEqual([]);
   });

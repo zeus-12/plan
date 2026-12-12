@@ -645,41 +645,52 @@ function restoredFold(
   return fold;
 }
 
-const SNAPSHOT_DELAY_MS = 2000;
+// A snapshot rewrites the whole fold (tens of MB for a long chat), so a
+// streaming turn saves when it goes quiet, or once per max-wait if it never does.
+const SNAPSHOT_IDLE_MS = 5_000;
+const SNAPSHOT_MAX_WAIT_MS = 60_000;
 const snapshotTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const snapshotBurstStart = new Map<string, number>();
 const snapshotBytes = new Map<string, number>();
 
 function scheduleSnapshot(filePath: string): void {
-  if (snapshotTimers.has(filePath)) return;
+  const now = Date.now();
+  const burstStart = snapshotBurstStart.get(filePath) ?? now;
+  snapshotBurstStart.set(filePath, burstStart);
+  clearTimeout(snapshotTimers.get(filePath));
   snapshotTimers.set(
     filePath,
-    setTimeout(() => {
-      snapshotTimers.delete(filePath);
-      const state = transcriptStates.get(filePath);
-      if (!state) return;
-      // Mid-advance the cursor is ahead of the fold (bytes read, lines not yet
-      // applied); a snapshot then would drop those lines for good.
-      if (transcriptInflight.has(filePath)) {
-        scheduleSnapshot(filePath);
-        return;
-      }
-      const { follow, fold } = state;
-      // A partial trailing line would need the decoder's state, which can't be
-      // saved; the next advance that ends on a newline will snapshot instead.
-      if (follow.leftover !== "") return;
-      if (follow.bytesSeen < MIN_SNAPSHOT_BYTES) return;
-      if (snapshotBytes.get(filePath) === follow.bytesSeen) return;
-      snapshotBytes.set(filePath, follow.bytesSeen);
-      void saveSnapshot({
-        filePath,
-        bytesSeen: follow.bytesSeen,
-        tail: follow.tail,
-        fields: fold.fields,
-        messages: fold.messages,
-        owner: fold.owner,
-        compactions: fold.compactions,
-      });
-    }, SNAPSHOT_DELAY_MS),
+    setTimeout(
+      () => {
+        snapshotTimers.delete(filePath);
+        snapshotBurstStart.delete(filePath);
+        const state = transcriptStates.get(filePath);
+        if (!state) return;
+        // Mid-advance the cursor is ahead of the fold (bytes read, lines not yet
+        // applied); a snapshot then would drop those lines for good.
+        if (transcriptInflight.has(filePath)) {
+          scheduleSnapshot(filePath);
+          return;
+        }
+        const { follow, fold } = state;
+        // A partial trailing line would need the decoder's state, which can't be
+        // saved; the next advance that ends on a newline will snapshot instead.
+        if (follow.leftover !== "") return;
+        if (follow.bytesSeen < MIN_SNAPSHOT_BYTES) return;
+        if (snapshotBytes.get(filePath) === follow.bytesSeen) return;
+        snapshotBytes.set(filePath, follow.bytesSeen);
+        void saveSnapshot({
+          filePath,
+          bytesSeen: follow.bytesSeen,
+          tail: follow.tail,
+          fields: fold.fields,
+          messages: fold.messages,
+          owner: fold.owner,
+          compactions: fold.compactions,
+        });
+      },
+      Math.min(SNAPSHOT_IDLE_MS, burstStart + SNAPSHOT_MAX_WAIT_MS - now),
+    ),
   );
 }
 
@@ -718,6 +729,7 @@ function forgetTranscript(filePath: string): void {
   transcriptStates.delete(filePath);
   clearTimeout(snapshotTimers.get(filePath));
   snapshotTimers.delete(filePath);
+  snapshotBurstStart.delete(filePath);
   snapshotBytes.delete(filePath);
 }
 

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync } from "node:fs";
 import { appendFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -32,9 +33,19 @@ function bigLog(from: number, count: number): string {
   return out;
 }
 
+function hasSnapshot(file: string): boolean {
+  const id = createHash("sha1").update(file).digest("hex");
+  try {
+    return readdirSync(snapshotDir).includes(`${id}.bin`);
+  } catch {
+    return false;
+  }
+}
+
 async function settledSnapshot(): Promise<void> {
-  await vi.advanceTimersByTimeAsync(2500);
-  for (let i = 0; i < 100; i++) {
+  await vi.advanceTimersByTimeAsync(5500);
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
     let names: string[] = [];
     try {
       names = readdirSync(snapshotDir);
@@ -95,5 +106,34 @@ describe("transcript snapshots", () => {
     const expected = parseSessionJsonl(await readFile(f, "utf8"), f);
     expect(restored.messages).toEqual(expected.messages);
     expect(restored.messages[0].uuid).toBe("m-5000");
+  });
+
+  it("waits for a streaming transcript to go quiet before saving", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const f = freshFile();
+    await writeFile(f, bigLog(0, 2000));
+    const reader = await freshReader();
+    await reader.readSessionDelta(f);
+    for (let i = 0; i < 8; i++) {
+      await vi.advanceTimersByTimeAsync(2000);
+      await appendFile(f, bigLog(2000 + i, 1));
+      await reader.readSessionDelta(f);
+    }
+    expect(hasSnapshot(f)).toBe(false);
+    await settledSnapshot();
+  });
+
+  it("saves a transcript that never goes quiet once the max wait passes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const f = freshFile();
+    await writeFile(f, bigLog(0, 2000));
+    const reader = await freshReader();
+    await reader.readSessionDelta(f);
+    for (let i = 0; i < 31; i++) {
+      await vi.advanceTimersByTimeAsync(2000);
+      await appendFile(f, bigLog(3000 + i, 1));
+      await reader.readSessionDelta(f);
+    }
+    await settledSnapshot();
   });
 });
