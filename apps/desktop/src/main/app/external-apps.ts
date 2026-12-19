@@ -9,9 +9,8 @@ import { resolveWorkspaceCwd } from "@/main/worktrees/workspace";
 
 /**
  * "Open in…" — launching a project folder or a single file in another macOS
- * app. Which apps exist is answered by the OS (Spotlight, then Launch
- * Services), never by guessing at install paths: an app the user doesn't have
- * must not appear in the menu.
+ * app. Which apps exist is answered by Launch Services, never by guessing at
+ * install paths: an app the user doesn't have must not appear in the menu.
  */
 
 interface AppDefinition {
@@ -59,8 +58,7 @@ const vscodeCli = (bin: string) => ({
  * The apps we know how to open things in. Hardcoded, like every editor picker
  * of this kind — the OS can enumerate installed
  * apps but not say which ones are sensible targets for a repo. Entries the
- * user doesn't have are dropped at detection time, so an unused row costs one
- * Spotlight query at startup and nothing after.
+ * user doesn't have are dropped at detection time.
  */
 const APPS: readonly AppDefinition[] = [
   {
@@ -253,21 +251,30 @@ function run(
   });
 }
 
-/** The app bundle's path, via Spotlight. Null when it isn't indexed. */
-async function bundlePath(bundleId: string): Promise<string | null> {
-  const r = await run("mdfind", [`kMDItemCFBundleIdentifier == '${bundleId}'`]);
-  const first = r.stdout.split("\n")[0]?.trim();
-  return r.ok && first?.endsWith(".app") ? first : null;
-}
+const APP_PATHS_SCRIPT = `
+ObjC.import("AppKit");
+function run(bundleIds) {
+  const paths = {};
+  for (const id of bundleIds) {
+    const url = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier(id);
+    paths[id] = url.isNil() ? null : ObjC.unwrap(url.path);
+  }
+  return JSON.stringify(paths);
+}`;
 
-/**
- * Whether Launch Services can resolve the bundle id. `open -R` with no file
- * operand only validates the app — it does not launch it — so this is a safe
- * fallback for apps Spotlight hasn't indexed (indexing disabled, unusual
- * install location).
- */
-async function isRegistered(bundleId: string): Promise<boolean> {
-  return (await run("/usr/bin/open", ["-Rb", bundleId])).ok;
+type AppPaths = Record<string, string | null>;
+
+// Launch Services, not Spotlight: mdfind returns nothing for apps the index has dropped, though they still launch.
+async function installedAppPaths(bundleIds: string[]): Promise<AppPaths> {
+  const r = await run("/usr/bin/osascript", [
+    "-l",
+    "JavaScript",
+    "-e",
+    APP_PATHS_SCRIPT,
+    ...bundleIds,
+  ]);
+  if (!r.ok) throw new Error("Launch Services did not answer");
+  return JSON.parse(r.stdout) as AppPaths;
 }
 
 /** Converted app icons, one PNG per app id, refreshed on each detection. */
@@ -434,29 +441,21 @@ async function resolveCli(
   return { command, style: def.cli.style };
 }
 
-async function resolve(def: AppDefinition): Promise<Resolved | null> {
+async function resolve(
+  def: AppDefinition,
+  paths: AppPaths,
+): Promise<Resolved | null> {
   for (const bundleId of def.bundleIds) {
-    const path = await bundlePath(bundleId);
-    if (path) {
-      return {
-        id: def.id,
-        label: def.label,
-        kind: def.kind,
-        bundleId,
-        icon: await iconUrl(def.id, path),
-        cli: await resolveCli(def, path),
-      };
-    }
-    if (await isRegistered(bundleId)) {
-      return {
-        id: def.id,
-        label: def.label,
-        kind: def.kind,
-        bundleId,
-        icon: null,
-        cli: null,
-      };
-    }
+    const path = paths[bundleId];
+    if (!path) continue;
+    return {
+      id: def.id,
+      label: def.label,
+      kind: def.kind,
+      bundleId,
+      icon: await iconUrl(def.id, path),
+      cli: await resolveCli(def, path),
+    };
   }
   return null;
 }
@@ -464,7 +463,8 @@ async function resolve(def: AppDefinition): Promise<Resolved | null> {
 let detected: Promise<Resolved[]> | null = null;
 
 function detect(): Promise<Resolved[]> {
-  detected ??= Promise.all(APPS.map(resolve))
+  detected ??= installedAppPaths(APPS.flatMap((def) => def.bundleIds))
+    .then((paths) => Promise.all(APPS.map((def) => resolve(def, paths))))
     .then((list) => list.filter((a): a is Resolved => a !== null))
     .catch(() => {
       detected = null;

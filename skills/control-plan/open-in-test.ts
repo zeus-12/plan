@@ -277,6 +277,52 @@ async function openChat(cdp: Session) {
   if (!shown) throw new Error("transcript never rendered");
 }
 
+const THIRD_PARTY: Record<string, string> = {
+  cursor: "com.todesktop.230313mzl4w4u92",
+  zed: "dev.zed.Zed",
+  xcode: "com.apple.dt.Xcode",
+  ghostty: "com.mitchellh.ghostty",
+};
+
+const LAUNCH_SERVICES_KNOWS = `
+ObjC.import("AppKit");
+function run(ids) {
+  return JSON.stringify(ids.filter((id) =>
+    !$.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier(id).isNil()));
+}`;
+
+async function installedAppsHaveIcons(cdp: Session) {
+  console.log("— installed apps are listed with their icon");
+  const { stdout } = await exec("/usr/bin/osascript", [
+    "-l",
+    "JavaScript",
+    "-e",
+    LAUNCH_SERVICES_KNOWS,
+    ...Object.values(THIRD_PARTY),
+  ]);
+  const known = JSON.parse(stdout) as string[];
+  const installed = Object.keys(THIRD_PARTY).filter((id) =>
+    known.includes(THIRD_PARTY[id]),
+  );
+  const listed = await cdp.evaluate<{ id: string; icon: string | null }[]>(
+    `window.electronAPI.listExternalApps()`,
+  );
+  const drawn = await cdp.evaluate<string[]>(`Promise.all(${JSON.stringify(
+    listed.filter((a) => a.icon),
+  )}.map((a) => new Promise((done) => {
+    const img = new Image();
+    img.onload = () => done(img.naturalWidth > 0 ? a.id : null);
+    img.onerror = () => done(null);
+    img.src = a.icon;
+  }))).then((ids) => ids.filter(Boolean))`);
+  const missing = installed.filter((id) => !drawn.includes(id));
+  check(
+    "every installed third-party app is listed with an icon that loads",
+    missing.length === 0,
+    { installed, missing },
+  );
+}
+
 async function mainProcessAnswers(cdp: Session, ws: { cwd: string }) {
   console.log("— what main says each file opens in");
   const viewers = (path: string) =>
@@ -402,6 +448,7 @@ async function main() {
       45_000,
     );
     if (!ready) throw new Error("fixture never rendered");
+    await installedAppsHaveIcons(cdp);
     await mainProcessAnswers(cdp, ws);
     await openChat(cdp);
     await transcriptMenus(cdp);
