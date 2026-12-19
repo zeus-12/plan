@@ -162,11 +162,11 @@ async function main() {
       [`chat:${alpha.encoded}:${SECOND_ID}`]: Date.now(),
       [`chat:${beta.encoded}:${sessionIdOf(1)}`]: Date.now(),
     };
-    const seed = (acrossChats: boolean) =>
+    const seed = (everywhere: boolean) =>
       session.evaluate(`(() => {
         for (const [k, v] of ${JSON.stringify(tabs)}) localStorage.setItem(k, v);
         localStorage.setItem("plan.showChats", "true");
-        localStorage.setItem("plan.ctrlTabAcrossChats", ${JSON.stringify(String(acrossChats))});
+        localStorage.setItem("plan.ctrlTabAcrossChats", ${JSON.stringify(String(everywhere))});
         localStorage.setItem("plan.unreadSessions", ${JSON.stringify(JSON.stringify(unread))});
       })()`);
     const reloadOnto = async (cwd: string) => {
@@ -227,15 +227,15 @@ async function main() {
 
     await seed(true);
     await reloadOnto(alpha.cwd);
-    const chatRows = await openAndRead(session, TAB, "Chats", "chats");
+    const chatRows = await openAndRead(session, TAB, "Open tabs", "open-tabs");
     check(
-      "Ctrl+Tab (chats): alpha second and beta chat show the dot",
+      "Ctrl+Tab (all projects): alpha second and beta chat show the dot",
       dotOn(chatRows, "alpha second") === true &&
         dotOn(chatRows, titleOf("beta")) === true,
       chatRows,
     );
     check(
-      "Ctrl+Tab (chats): alpha and gamma chats have no dot",
+      "Ctrl+Tab (all projects): alpha and gamma chats have no dot",
       dotOn(chatRows, titleOf("alpha")) === false &&
         dotOn(chatRows, titleOf("gamma")) === false,
       chatRows,

@@ -129,7 +129,8 @@ import { useDebugModeEnabled } from "@/renderer/features/debug/debug-mode";
 import { defaultExternalApp } from "@/renderer/features/external-apps/external-apps-store";
 import { SwitcherOverlay } from "./switcher-overlay";
 import { useTabSwitcher } from "./use-tab-switcher";
-import { useCtrlTabAcrossChatsEnabled } from "./chat-switcher-setting";
+import { useCtrlTabEverywhereEnabled } from "./open-tab-switcher-setting";
+import { tabDetail, tabTitle } from "./tab-labels";
 import { mergeSession } from "@/renderer/features/chat/transcript/merge-session";
 import {
   fetchTranscript,
@@ -1621,23 +1622,15 @@ function ProjectWorkspaceImpl({
   // A tab's display title — derived from live data so a renamed chat / moved
   // file stays current (titles are never stored on the tab itself).
   const titleForTab = useCallback(
-    (t: Tab): string => {
-      if (t.kind === "chat") {
-        return (
-          sessions.find((s) => s.sessionId === t.sessionId)?.title ??
-          transcripts.get(t.sessionId)?.meta.title ??
-          (isNewSession(t.sessionId) ? "New chat" : "Chat")
-        );
-      }
-      if (t.kind === "scratch") return "Scratchpad";
-      if (t.kind === "semantic")
-        return `Semantic · ${t.path.split("/").pop() || t.path}`;
-      if (t.kind === "pr") {
-        const title = cachedPrTitle(project.encoded, t.subPath, t.number);
-        return title ? `#${t.number} ${title}` : `PR #${t.number}`;
-      }
-      return t.path.split("/").pop() || t.path;
-    },
+    (t: Tab): string =>
+      tabTitle(
+        t,
+        project.encoded,
+        (sessionId) =>
+          sessions.find((s) => s.sessionId === sessionId)?.title ??
+          transcripts.get(sessionId)?.meta.title ??
+          (isNewSession(sessionId) ? "New chat" : "Chat"),
+      ),
     [sessions, transcripts, project.encoded],
   );
 
@@ -2396,7 +2389,7 @@ function ProjectWorkspaceImpl({
     return () => window.removeEventListener("keydown", handler);
   }, [terminalOpen, setTerminalOpen, toggleChatTerminal]);
 
-  const ctrlTabAcrossChats = useCtrlTabAcrossChatsEnabled();
+  const ctrlTabEverywhere = useCtrlTabEverywhereEnabled();
   const tabSwitcher = useTabSwitcher({
     // Per-worktree id: under the keep-alive pool several workspaces are mounted
     // and each registers a Ctrl+Tab channel. A shared id would let the
@@ -2409,9 +2402,7 @@ function ProjectWorkspaceImpl({
     // open tab). Requiring 2+ made Ctrl+Tab silently do nothing there, which
     // read as "worktrees don't have the switcher".
     enabled:
-      active &&
-      switcherEntries.length > 0 &&
-      !(showChats && ctrlTabAcrossChats),
+      active && switcherEntries.length > 0 && !(showChats && ctrlTabEverywhere),
     triggerCodes: ["Tab"],
     items: switcherEntries,
     currentIndex: switcherCurrentIndex,
@@ -2512,20 +2503,7 @@ function ProjectWorkspaceImpl({
                             ),
                           }
                         : undefined,
-                    sub:
-                      t.kind === "chat"
-                        ? "Chat"
-                        : t.kind === "scratch"
-                          ? "Scratchpad"
-                          : t.kind === "semantic"
-                            ? "Semantic diff"
-                            : t.kind === "diff"
-                              ? t.staged
-                                ? "Diff · staged"
-                                : "Diff"
-                              : t.kind === "pr"
-                                ? `PR #${t.number}`
-                                : t.path,
+                    sub: tabDetail(t),
                   };
                 })}
               />

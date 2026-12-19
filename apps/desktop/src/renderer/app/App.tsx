@@ -95,11 +95,14 @@ import { removeCachedSession } from "@/renderer/features/sessions/session-cache"
 import { relocateSessionUnread } from "@/renderer/features/sessions/unread-response-store";
 import { chatTerminalId } from "@/common/terminal-ids";
 import { forgetProject } from "@/renderer/features/chat/composer/composer-memory";
-import { AttentionSwitcher } from "@/renderer/features/sessions/attention-switcher";
 import {
-  ChatSwitcher,
-  type ChatTarget,
-} from "@/renderer/features/workspace/chat-switcher";
+  AttentionSwitcher,
+  type AttentionTarget,
+} from "@/renderer/features/sessions/attention-switcher";
+import {
+  OpenTabSwitcher,
+  type TabTarget,
+} from "@/renderer/features/workspace/open-tab-switcher";
 import { pushToast } from "@/renderer/lib/toast-store";
 import {
   getMruScopeVersion,
@@ -911,14 +914,20 @@ function Shell() {
     [navHistory, isLiveLocation, selectWorktree, selectProject],
   );
 
-  const navigateToChat = useCallback(
-    (t: ChatTarget) => {
-      openProjectTab(t.encoded, makeChatTab(t.sessionId));
+  const navigateToTab = useCallback(
+    (t: TabTarget) => {
+      openProjectTab(t.encoded, t.tab);
       if (t.worktreeId) selectWorktree(t.projectEncoded, t.worktreeId);
       else selectProject(t.encoded);
       setDashboardOpen(false);
     },
     [selectWorktree, selectProject],
+  );
+
+  const navigateToChat = useCallback(
+    ({ sessionId, ...location }: AttentionTarget) =>
+      navigateToTab({ ...location, tab: makeChatTab(sessionId) }),
+    [navigateToTab],
   );
 
   return (
@@ -1112,11 +1121,11 @@ function Shell() {
         />
       )}
       {showChats && (
-        <ChatSwitcher
+        <OpenTabSwitcher
           projects={activeProjects}
           worktreesByProject={allWorktrees.byProject}
           currentEncoded={activeTarget?.encoded ?? null}
-          onNavigate={navigateToChat}
+          onNavigate={navigateToTab}
         />
       )}
       <SwipeNavigation canNavigate={canNavigate} navigate={navigate} />

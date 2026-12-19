@@ -25,7 +25,7 @@ import type { ChatEngineId } from "@/common/chat-engines";
 import { useDisableAllHooks } from "@/renderer/features/chat/session/hooks-settings";
 import { useAutoContinueEnabled } from "@/renderer/features/chat/session/auto-continue-settings";
 import { useShowChats } from "@/renderer/features/chat/chat-visibility-settings";
-import { useCtrlTabAcrossChats } from "@/renderer/features/workspace/chat-switcher-setting";
+import { useCtrlTabEverywhere } from "@/renderer/features/workspace/open-tab-switcher-setting";
 import {
   useChatFocusView,
   useChatTerminalView,
@@ -65,7 +65,7 @@ export function SettingsModal({ open, onClose, onShowShortcuts }: Props) {
   const [terminalView, setTerminalView] = useChatTerminalView();
   const [semanticDiffs, setSemanticDiffs] = useSemanticDiffsEnabled();
   const [focusView, setFocusView] = useChatFocusView();
-  const [ctrlTabAcrossChats, setCtrlTabAcrossChats] = useCtrlTabAcrossChats();
+  const [ctrlTabEverywhere, setCtrlTabEverywhere] = useCtrlTabEverywhere();
 
   useEffect(() => {
     if (!open) return;
@@ -181,17 +181,18 @@ export function SettingsModal({ open, onClose, onShowShortcuts }: Props) {
               <div className="flex items-center justify-between gap-3">
                 <div className="flex flex-col">
                   <span className="text-[12px] text-[var(--text)]">
-                    Ctrl+Tab switches chats
+                    Ctrl+Tab across all projects
                   </span>
                   <span className="text-[11px] text-[var(--text-tertiary)]">
-                    Cycle open chats across every project and worktree instead
-                    of the tabs in this one.
+                    Cycle every open tab (chats, files, diffs, PRs) in every
+                    project and worktree. When off, Ctrl+Tab stays in the
+                    current one.
                   </span>
                 </div>
                 <Switch
-                  aria-label="Ctrl+Tab switches chats"
-                  checked={ctrlTabAcrossChats}
-                  onCheckedChange={setCtrlTabAcrossChats}
+                  aria-label="Ctrl+Tab across all projects"
+                  checked={ctrlTabEverywhere}
+                  onCheckedChange={setCtrlTabEverywhere}
                 />
               </div>
             )}

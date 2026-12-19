@@ -17,19 +17,13 @@ import {
   useTabsVersion,
   type Tab,
 } from "./tabs-store";
-import { useCtrlTabAcrossChatsEnabled } from "./chat-switcher-setting";
+import { tabDetail, tabTitle } from "./tab-labels";
+import { useCtrlTabEverywhereEnabled } from "./open-tab-switcher-setting";
 
-const MRU_SCOPE = "chats";
+const MRU_SCOPE = "open-tabs";
 const getMruVersion = () => getMruScopeVersion(MRU_SCOPE);
 
-export interface ChatTarget {
-  encoded: string;
-  sessionId: string;
-  projectEncoded: string;
-  worktreeId: string | null;
-}
-
-export interface ChatLocation {
+export interface TabLocation {
   encoded: string;
   projectEncoded: string;
   worktreeId: string | null;
@@ -37,16 +31,27 @@ export interface ChatLocation {
   worktreeName: string | null;
 }
 
-export interface ChatSwitchItem extends ChatTarget {
+export interface TabTarget {
+  encoded: string;
+  projectEncoded: string;
+  worktreeId: string | null;
+  tab: Tab;
+}
+
+export interface TabSwitchItem extends TabTarget {
   id: string;
   projectName: string;
   worktreeName: string | null;
 }
 
-export function chatLocations(
+export function switchItemId(encoded: string, tabId: string): string {
+  return JSON.stringify([encoded, tabId]);
+}
+
+export function tabLocations(
   projects: ProjectEntry[],
   worktreesByProject: Map<string, WorktreeRecord[]>,
-): ChatLocation[] {
+): TabLocation[] {
   return projects.flatMap((p) => {
     const projectName = lastSegment(p.cwd);
     return [
@@ -68,33 +73,27 @@ export function chatLocations(
   });
 }
 
-/** Every open chat tab in `locations`, in location then tab order. */
-export function openChatTabs(
-  locations: ChatLocation[],
+/** Every open tab in `locations`, in location then tab order. */
+export function openTabs(
+  locations: TabLocation[],
   tabsOf: (encoded: string) => Tab[],
-): ChatSwitchItem[] {
+): TabSwitchItem[] {
   return locations.flatMap((loc) =>
-    tabsOf(loc.encoded).flatMap((t) =>
-      t.kind === "chat"
-        ? [
-            {
-              id: chatTerminalId(loc.encoded, t.sessionId),
-              encoded: loc.encoded,
-              sessionId: t.sessionId,
-              projectEncoded: loc.projectEncoded,
-              worktreeId: loc.worktreeId,
-              projectName: loc.projectName,
-              worktreeName: loc.worktreeName,
-            },
-          ]
-        : [],
-    ),
+    tabsOf(loc.encoded).map((tab) => ({
+      id: switchItemId(loc.encoded, tab.id),
+      encoded: loc.encoded,
+      projectEncoded: loc.projectEncoded,
+      worktreeId: loc.worktreeId,
+      projectName: loc.projectName,
+      worktreeName: loc.worktreeName,
+      tab,
+    })),
   );
 }
 
 type TitlesByEncoded = Map<string, Map<string, string | null>>;
 
-async function fetchTitles(encodeds: string[]): Promise<TitlesByEncoded> {
+async function fetchChatTitles(encodeds: string[]): Promise<TitlesByEncoded> {
   const entries = await Promise.all(
     encodeds.map(async (encoded) => {
       const list = await window.electronAPI.listSessions(encoded);
@@ -107,11 +106,23 @@ async function fetchTitles(encodeds: string[]): Promise<TitlesByEncoded> {
   return new Map(entries);
 }
 
-function titleOf(item: ChatSwitchItem, titles: TitlesByEncoded): string {
-  return (
-    titles.get(item.encoded)?.get(item.sessionId) ??
-    (isNewSession(item.sessionId) ? "New chat" : "Chat")
+function titleOf(item: TabSwitchItem, chatTitles: TitlesByEncoded): string {
+  return tabTitle(
+    item.tab,
+    item.encoded,
+    (sessionId) =>
+      chatTitles.get(item.encoded)?.get(sessionId) ??
+      (isNewSession(sessionId) ? "New chat" : "Chat"),
   );
+}
+
+function subOf(item: TabSwitchItem): string {
+  const place = item.worktreeName
+    ? `${item.projectName} · ${item.worktreeName}`
+    : item.projectName;
+  return item.tab.kind === "chat" || item.tab.kind === "scratch"
+    ? place
+    : `${place} · ${tabDetail(item.tab)}`;
 }
 
 interface Props {
@@ -119,17 +130,17 @@ interface Props {
   worktreesByProject: Map<string, WorktreeRecord[]>;
   /** The worktree (or working copy) on screen. */
   currentEncoded: string | null;
-  onNavigate: (t: ChatTarget) => void;
+  onNavigate: (t: TabTarget) => void;
 }
 
-/** Ctrl+Tab across every open chat in every project and worktree, when enabled in Settings. */
-export function ChatSwitcher({
+/** Ctrl+Tab across every open tab in every project and worktree, when enabled in Settings. */
+export function OpenTabSwitcher({
   projects,
   worktreesByProject,
   currentEncoded,
   onNavigate,
 }: Props) {
-  const enabled = useCtrlTabAcrossChatsEnabled();
+  const enabled = useCtrlTabEverywhereEnabled();
   const tabsVersion = useTabsVersion();
   const mruVersion = useSyncExternalStore(
     subscribeMru,
@@ -137,25 +148,24 @@ export function ChatSwitcher({
     getMruVersion,
   );
   const activeTabId = useActiveTabId(currentEncoded);
+  const currentId =
+    currentEncoded && activeTabId
+      ? switchItemId(currentEncoded, activeTabId)
+      : null;
 
   useEffect(() => {
-    if (!currentEncoded || !activeTabId) return;
-    const tab = getProjectTabs(currentEncoded).tabs.find(
-      (t) => t.id === activeTabId,
-    );
-    if (tab?.kind === "chat")
-      recordUse(MRU_SCOPE, chatTerminalId(currentEncoded, tab.sessionId));
-  }, [currentEncoded, activeTabId]);
+    if (currentId) recordUse(MRU_SCOPE, currentId);
+  }, [currentId]);
 
   const locations = useMemo(
-    () => chatLocations(projects, worktreesByProject),
+    () => tabLocations(projects, worktreesByProject),
     [projects, worktreesByProject],
   );
   const items = useMemo(
     () =>
       orderByMru(
         MRU_SCOPE,
-        openChatTabs(locations, (e) => getProjectTabs(e).tabs),
+        openTabs(locations, (e) => getProjectTabs(e).tabs),
         (i) => i.id,
       ),
     // tabsVersion / mruVersion: re-read the module stores when either changes.
@@ -163,59 +173,56 @@ export function ChatSwitcher({
     [locations, tabsVersion, mruVersion],
   );
 
-  const activeChat =
-    currentEncoded && activeTabId
-      ? getProjectTabs(currentEncoded).tabs.find((t) => t.id === activeTabId)
-      : undefined;
-  const currentIndex =
-    activeChat?.kind === "chat" && currentEncoded
-      ? items.findIndex(
-          (i) => i.id === chatTerminalId(currentEncoded, activeChat.sessionId),
-        )
-      : -1;
-
   const switcher = useTabSwitcher({
-    id: "chats",
+    id: "open-tabs",
     enabled,
     triggerCodes: ["Tab"],
     items,
-    currentIndex,
+    currentIndex: currentId ? items.findIndex((i) => i.id === currentId) : -1,
     onCommit: onNavigate,
   });
 
-  const [titles, setTitles] = useState<TitlesByEncoded>(new Map());
-  const encodedsKey = useMemo(
-    () => [...new Set(items.map((i) => i.encoded))].sort().join("\n"),
+  const [chatTitles, setChatTitles] = useState<TitlesByEncoded>(new Map());
+  const chatEncodedsKey = useMemo(
+    () =>
+      [
+        ...new Set(
+          items.filter((i) => i.tab.kind === "chat").map((i) => i.encoded),
+        ),
+      ]
+        .sort()
+        .join("\n"),
     [items],
   );
   useEffect(() => {
-    if (!enabled || !encodedsKey) return;
+    if (!enabled || !chatEncodedsKey) return;
     let cancelled = false;
-    fetchTitles(encodedsKey.split("\n")).then(
+    fetchChatTitles(chatEncodedsKey.split("\n")).then(
       (next) => {
-        if (!cancelled) setTitles(next);
+        if (!cancelled) setChatTitles(next);
       },
       (err: unknown) =>
-        console.error("chat switcher: listSessions failed", err),
+        console.error("open tab switcher: listSessions failed", err),
     );
     return () => {
       cancelled = true;
     };
-  }, [enabled, encodedsKey, switcher.active]);
+  }, [enabled, chatEncodedsKey, switcher.active]);
 
   if (!switcher.active) return null;
   return (
     <SwitcherOverlay
-      title="Chats"
+      title="Open tabs"
       index={switcher.index}
       items={items.map((i) => ({
         key: i.id,
-        label: titleOf(i, titles),
-        sub: i.worktreeName
-          ? `${i.projectName} · ${i.worktreeName}`
-          : i.projectName,
+        label: titleOf(i, chatTitles),
+        sub: subOf(i),
         worktree: i.worktreeName !== null,
-        status: { chatId: i.id },
+        status:
+          i.tab.kind === "chat"
+            ? { chatId: chatTerminalId(i.encoded, i.tab.sessionId) }
+            : undefined,
       }))}
     />
   );
