@@ -934,7 +934,7 @@ app.on("window-all-closed", () => {
 // decides, then re-issued once approved; teardown waits for will-quit so a
 // declined quit leaves every pty alive.
 app.on("before-quit", (e) => {
-  if (quitApproved) return;
+  if (quitApproved || !app.isPackaged) return;
   e.preventDefault();
   if (quitPromptOpen) return;
   quitPromptOpen = true;
