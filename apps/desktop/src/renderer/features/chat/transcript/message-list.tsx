@@ -90,6 +90,7 @@ import {
 } from "./find-text";
 import { markdownTextIndex } from "./markdown-text-index";
 import { findToolRuns, type ToolRun } from "./tool-runs";
+import { replyMetaByRow } from "./reply-meta";
 import { TurnFilesStrip, turnFileChangesByRow } from "./turn-files";
 import { parseSendUserFile } from "./sent-file";
 import { SentFileBlock } from "./sent-file-row";
@@ -1655,20 +1656,7 @@ export const MessageList = memo(function MessageList({
     [deferredMessages],
   );
 
-  // The reply meta row (time + copy) shows on exactly ONE row: the LAST row of
-  // the newest assistant turn, so it lands at the visual end of the reply even
-  // when that turn trails off into tool calls. Copy still pulls the prose from
-  // the last text row of the same turn. Null while the reply carries no prose.
-  const replyMeta = useMemo(() => {
-    let last = -1;
-    for (let i = items.length - 1; i >= 0; i--) {
-      if (isRealUserTurn(items[i])) break;
-      if (last < 0) last = i;
-      const text = messageText(items[i]).trim();
-      if (text) return { idx: last, text };
-    }
-    return null;
-  }, [items]);
+  const replyMeta = useMemo(() => replyMetaByRow(items, messageText), [items]);
 
   // Row the newest reply's prose starts on — where a chat opened with an unseen
   // reply lands. The turn's FIRST row would be the top of a tool run the reader
@@ -2849,23 +2837,22 @@ export const MessageList = memo(function MessageList({
                                       cwd={cwd}
                                     />
                                   )}
-                                  {/* Only on the newest turn's last row, once the
-                                  reply has finished. */}
-                                  {idx === replyMeta?.idx && !working && (
-                                    <div
-                                      className="flex items-center gap-[7px] pl-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
-                                      data-find-skip=""
-                                    >
-                                      <TimeAgo
-                                        ts={m.timestamp}
-                                        variant="message"
-                                        className="text-[11px] text-[var(--text-tertiary)]"
-                                      />
-                                      <CopyButton
-                                        getText={() => replyMeta.text}
-                                      />
-                                    </div>
-                                  )}
+                                  {replyMeta.has(idx) &&
+                                    !(working && idx === items.length - 1) && (
+                                      <div
+                                        className="flex items-center gap-[7px] pl-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                                        data-find-skip=""
+                                      >
+                                        <TimeAgo
+                                          ts={m.timestamp}
+                                          variant="message"
+                                          className="text-[11px] text-[var(--text-tertiary)]"
+                                        />
+                                        <CopyButton
+                                          getText={() => replyMeta.get(idx)!}
+                                        />
+                                      </div>
+                                    )}
                                 </div>
                               );
                             }
