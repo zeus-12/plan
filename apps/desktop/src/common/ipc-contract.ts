@@ -54,6 +54,8 @@ import type {
   ProjectDefaults,
   ProjectEntry,
   PushPreview,
+  PreviewEvent,
+  PreviewOpenResult,
   NotesData,
   ProjectFile,
   ProjectFileIndex,
@@ -249,6 +251,14 @@ export interface IpcInvokeContract {
   "files:path": {
     args: [encoded: string, relPath: string];
     result: string | null;
+  };
+  "preview:open": {
+    args: [encoded: string, relPath: string];
+    result: PreviewOpenResult;
+  };
+  "preview:setStylesheet": {
+    args: [encoded: string, relPath: string, stylesheet: string | null];
+    result: PreviewOpenResult;
   };
   /** The first candidate that names an existing file, optionally suffixed
    *  `:line` or `:line:col`. Null when none does. */
@@ -522,6 +532,8 @@ export interface IpcSendContract {
    *  then the decision. */
   "app:quit-response": [id: string, answer: QuitAnswer];
 
+  "preview:close": [id: string];
+
   "terminal:input": [id: string, data: string];
   "terminal:resize": [id: string, cols: number, rows: number];
   "terminal:kill": [id: string];
@@ -544,6 +556,7 @@ export interface IpcEventContract {
   /** A chat's driver ended (quit, killed, or died). */
   "chat:exit": [chatId: string];
   "swipe:gesture": [e: SwipeGestureEvent];
+  "preview:event": [e: PreviewEvent];
 }
 
 // ── window.electronAPI surface ───────────────────────────────────────
@@ -588,6 +601,8 @@ export const API_INVOKE = {
   readProjectFile: "files:read",
   readSentFile: "files:readSent",
   projectFilePath: "files:path",
+  openPreview: "preview:open",
+  setPreviewStylesheet: "preview:setStylesheet",
   locateFileRef: "files:locateRef",
   searchProjectFiles: "files:search",
   listSkills: "skills:list",
@@ -665,6 +680,8 @@ export const API_SEND = {
 
   respondToQuit: "app:quit-response",
 
+  closePreview: "preview:close",
+
   terminalInput: "terminal:input",
   terminalResize: "terminal:resize",
   terminalKill: "terminal:kill",
@@ -680,6 +697,7 @@ export const API_EVENTS = {
   onChatActivity: "chat:activity",
   onChatExit: "chat:exit",
   onSwipeGesture: "swipe:gesture",
+  onPreviewEvent: "preview:event",
 } as const satisfies Record<string, keyof IpcEventContract>;
 
 /** The renderer-facing API, derived method-by-method from the maps above.

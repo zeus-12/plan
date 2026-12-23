@@ -59,6 +59,7 @@ export const LANGUAGES: LanguageOption[] = [
   { id: "json", label: "JSON", extensions: ["json"] },
   { id: "yaml", label: "YAML", extensions: ["yaml", "yml"] },
   { id: "markdown", label: "Markdown", extensions: ["md", "markdown"] },
+  { id: "mdx", label: "MDX", extensions: ["mdx"] },
   { id: "sql", label: "SQL", extensions: ["sql"] },
   { id: "graphql", label: "GraphQL", extensions: ["graphql", "gql"] },
 ];

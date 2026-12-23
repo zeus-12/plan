@@ -10,6 +10,9 @@ directories:
   output: dist
 files:
   - out/**/*
+# The MDX preview spawns esbuild, and a binary can't run from inside app.asar.
+asarUnpack:
+  - "**/node_modules/@esbuild/**"
 # Loaded with process.dlopen, which can't read from inside app.asar.
 extraResources:
   - from: native/trackpad-swipe/build/trackpad_swipe.node

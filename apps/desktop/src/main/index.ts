@@ -51,6 +51,18 @@ import {
   readClaudeConfig,
   writeClaudeConfig,
 } from "./providers/claude-code/instructions";
+import {
+  bridgePreviews,
+  closeAllPreviews,
+  closePreview,
+  openInPreview,
+  openPreview,
+  setPreviewStylesheet,
+} from "@/main/preview/preview";
+import {
+  handleHtmlScheme,
+  registerHtmlScheme,
+} from "@/main/preview/html-preview";
 import { readScratch, writeScratch } from "@/main/store/scratch-store";
 import { readNotes, writeNotes } from "@/main/store/notes-store";
 import {
@@ -200,6 +212,8 @@ import {
 // parsing transcripts (hundreds of MB at launch) stayed resident until quit.
 setFlagsFromString("--optimize-for-size");
 
+registerHtmlScheme();
+
 const isMac = process.platform === "darwin";
 
 let mainWindow: BrowserWindow | null = null;
@@ -305,10 +319,8 @@ function createMainWindow(): BrowserWindow {
       preload: join(__dirname, "../preload/index.js"),
       sandbox: false,
       // Transcript images are shown via <img src="file://…"> from their local
-      // path. In dev the renderer is served over http, whose origin blocks
-      // file:// subresources — so relax webSecurity in dev only. Production
-      // loads the renderer from file:// and is unaffected (stays secure).
-      webSecurity: app.isPackaged,
+      // path, which the dev server's http origin would block.
+      webSecurity: app.isPackaged || !process.env.ELECTRON_RENDERER_URL,
     },
   });
 
@@ -325,6 +337,7 @@ function createMainWindow(): BrowserWindow {
   // Markdown links (target=_blank) open in the user's real browser, not a
   // blank Electron window.
   win.webContents.setWindowOpenHandler(({ url }) => {
+    if (openInPreview(url)) return { action: "deny" };
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
@@ -359,6 +372,8 @@ function createMainWindow(): BrowserWindow {
       sendToRenderer("switcher:cycle", { key: input.code, shift: input.shift });
     }
   });
+
+  bridgePreviews(win);
 
   if (isMac)
     watchTrackpadSwipes(win, (e) => {
@@ -660,6 +675,9 @@ const invokeHandlers: {
   "files:read": (_e, encoded, relPath) => readProjectFile(encoded, relPath),
   "files:path": (_e, encoded, relPath) =>
     resolveProjectFilePath(encoded, relPath),
+  "preview:open": (_e, encoded, relPath) => openPreview(encoded, relPath),
+  "preview:setStylesheet": (_e, encoded, relPath, stylesheet) =>
+    setPreviewStylesheet(encoded, relPath, stylesheet),
   "files:readSent": (_e, path) => readSentFile(path),
   "files:locateRef": (_e, encoded, candidates) =>
     locateFileRef(encoded, candidates),
@@ -831,6 +849,8 @@ const sendHandlers: {
     if (quitPrompt?.id === id) quitPrompt.answer(answer);
   },
 
+  "preview:close": (_e, id) => closePreview(id),
+
   "terminal:input": (_e, id, data) => writeTerminal(id, data),
   "terminal:resize": (_e, id, cols, rows) => resizeTerminal(id, cols, rows),
   "terminal:kill": (_e, id) => killTerminal(id),
@@ -896,6 +916,7 @@ app.whenReady().then(async () => {
   void sweepWorktreeTrash();
   buildMenu();
   registerIpc();
+  handleHtmlScheme();
   bridgeWatcher();
   bridgeTerminal();
 
@@ -948,6 +969,7 @@ app.on("before-quit", (e) => {
 
 app.on("will-quit", () => {
   stopAll();
+  closeAllPreviews();
   stopAllWorktreeWatches();
   // Chats first: an engine may hold more than a pty (a protocol connection, a
   // child process of its own), and only it knows how to end its own sessions.

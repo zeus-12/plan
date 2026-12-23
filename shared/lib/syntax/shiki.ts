@@ -34,6 +34,7 @@ const SUPPORTED_LANGS: string[] = [
   "markdown",
   "sql",
   "graphql",
+  "mdx",
 ];
 
 const DEFAULT_THEME = "github-dark";

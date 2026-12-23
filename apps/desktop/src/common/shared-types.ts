@@ -839,3 +839,30 @@ export interface SemanticWorkerRequest {
 export type SemanticWorkerResponse =
   | { id: number; ok: true; report: SemanticReport }
   | { id: number; ok: false; error: string };
+
+export type PreviewOpenResult =
+  | {
+      ok: true;
+      id: string;
+      url: string;
+      /** Null for HTML. Paths are relative to the MDX file's package. */
+      mdx: { stylesheet: string | null; stylesheets: string[] } | null;
+    }
+  | { ok: false; error: string };
+
+export type PreviewEvent =
+  | { kind: "start"; id: string }
+  | { kind: "issue"; id: string; message: string }
+  | { kind: "navigate"; id: string; url: string }
+  /** A shortcut pressed while a preview page has the keyboard. */
+  | {
+      kind: "key";
+      type: "keydown" | "keyup";
+      key: string;
+      code: string;
+      ctrlKey: boolean;
+      metaKey: boolean;
+      altKey: boolean;
+      shiftKey: boolean;
+      repeat: boolean;
+    };

@@ -51,6 +51,8 @@ import { cn, toggleInSet } from "@plan/shared/lib/utils";
 import { basename } from "@plan/shared/lib/path";
 import { Markdown } from "@plan/shared/components/markdown";
 import { isImagePath } from "./image-paths";
+import { LivePreview } from "./live-preview";
+import { previewKindOf, type PreviewKind } from "./preview-kind";
 import {
   markdownAssetBase,
   resolveMarkdownAssetSrc,
@@ -85,6 +87,11 @@ const stickyScrollSetting = boolSetting("fileViewer.stickyScroll", false);
 const bracketColorSetting = boolSetting("fileViewer.bracketColors", true);
 const lineWrapSetting = boolSetting("fileViewer.lineWrap", false);
 const inlineBlameSetting = boolSetting("fileViewer.inlineBlame", true);
+const htmlPreviewSetting = boolSetting("fileViewer.previewHtml", false);
+const markdownPreviewSetting = boolSetting("fileViewer.previewMarkdown", false);
+/** The mode last picked, which the next file of that type opens in. */
+const previewModeSetting = (kind: PreviewKind) =>
+  kind === "html" ? htmlPreviewSetting : markdownPreviewSetting;
 // Stable empty token array — `perLine[i]` resolving to undefined renders plain.
 const EMPTY_PER_LINE: SyntaxToken[][] = [];
 
@@ -373,10 +380,16 @@ function FileViewerImpl({
   const setLineWrap = (v: boolean) =>
     buffer ? setBufferWrap(v) : lineWrapSetting.set(v);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // Markdown preview: renders the file as a document instead of source. Per
-  // viewer (each file tab owns one) rather than a global setting, so opening a
-  // second markdown file still starts on the source.
-  const [preview, setPreview] = useState(false);
+  const previewKind = buffer ? null : previewKindOf(path);
+  // A jump to a line needs the source, whatever mode was last used.
+  const [preview, setPreview] = useState(
+    () =>
+      !!previewKind && !revealTarget && previewModeSetting(previewKind).get(),
+  );
+  const choosePreview = (on: boolean) => {
+    setPreview(on);
+    if (previewKind) previewModeSetting(previewKind).set(on);
+  };
   // Scroll viewport height, tracked so we can reserve empty space below the last
   // line (VS Code "scroll beyond last line"): the final line can scroll up to the
   // top of the viewport instead of being pinned to the bottom edge.
@@ -513,8 +526,9 @@ function FileViewerImpl({
   const allowTyping = !!buffer;
   // A scratch buffer is excluded: its point is typing, and the header already
   // carries its own language picker.
-  const isMarkdown = !buffer && !isImage && language === "markdown";
-  const previewing = preview && isMarkdown && status === "ok" && isTextContent;
+  const previewing =
+    preview && !!previewKind && status === "ok" && isTextContent;
+  const previewingMarkdown = previewing && previewKind === "markdown";
 
   // Markdown preview asset base: image sources in the file are relative to the
   // file, so the preview needs its absolute location. Null while it resolves —
@@ -524,12 +538,12 @@ function FileViewerImpl({
   useEffect(() => {
     // Only a different file (or leaving preview) invalidates the base; a
     // revision bump keeps it so the preview doesn't flash "Loading…".
-    const key = previewing ? `${encoded}\0${path}` : null;
+    const key = previewingMarkdown ? `${encoded}\0${path}` : null;
     if (assetKeyRef.current !== key) {
       assetKeyRef.current = key;
       setAssetBase(null);
     }
-    if (!previewing) return;
+    if (!previewingMarkdown) return;
     let cancelled = false;
     window.electronAPI.projectFilePath(encoded, path).then((abs) => {
       if (cancelled) return;
@@ -544,7 +558,7 @@ function FileViewerImpl({
     return () => {
       cancelled = true;
     };
-  }, [previewing, encoded, path, revision]);
+  }, [previewingMarkdown, encoded, path, revision]);
 
   const resolveAssetSrc = useCallback(
     (src: string) =>
@@ -1975,7 +1989,7 @@ function FileViewerImpl({
               )}
             </>
           )}
-          {isMarkdown && isTextContent && (
+          {previewKind && isTextContent && (
             <div className="flex h-7 items-center rounded-md border border-[var(--border)] p-[2px]">
               {(
                 [
@@ -1985,11 +1999,9 @@ function FileViewerImpl({
               ).map(([label, on]) => (
                 <button
                   key={label}
-                  onClick={() => setPreview(on)}
+                  onClick={() => choosePreview(on)}
                   aria-pressed={preview === on}
-                  title={
-                    on ? "Render the markdown" : "Show the markdown source"
-                  }
+                  title={on ? "Render the file" : "Show the source"}
                   className={cn(
                     "flex h-full items-center rounded px-2 transition-colors",
                     preview === on
@@ -2117,6 +2129,8 @@ function FileViewerImpl({
         </div>
       ) : data?.binary ? (
         <Centered>Binary file — can&apos;t preview</Centered>
+      ) : previewing && !previewingMarkdown ? (
+        <LivePreview encoded={encoded} path={path} active={active} />
       ) : previewing ? (
         <div className="min-h-0 flex-1 overflow-auto">
           {assetBase ? (
