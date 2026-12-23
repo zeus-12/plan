@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/zeus-12/plan/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/zeus-12/plan?color=1f6feb&label=release"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-1f6feb"></a>
   <img alt="macOS on Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-1f6feb">
 </p>
 
@@ -53,5 +54,9 @@ the diff, then copy the feedback as one LLM-ready message or share a link with b
 - [Why the terminal](docs/why-the-terminal.md): why plan drives the CLI and not an SDK or API
 - [Development](docs/development.md): validating a change, measuring the renderer and chasing jank
 - [The agentic coding rabbit hole](https://vishnuu.com/blog/the-agent-coding-rabbit-hole#plan): the blog post plan is part of
+
+## License
+
+[MIT](LICENSE)
 
 Built almost entirely with Claude Code.
