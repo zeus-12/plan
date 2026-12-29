@@ -1,9 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { countDiffLines } from "@plan/shared/lib/diff/diff";
 import {
   turnFileChangesByRow,
   turnFileCounts,
 } from "@/renderer/features/chat/transcript/turn-files";
 import type { ConversationMessage, MessagePart } from "@/common/shared-types";
+
+vi.mock("@plan/shared/lib/diff/diff", async (load) => {
+  const real = await load<{ countDiffLines: typeof countDiffLines }>();
+  return { ...real, countDiffLines: vi.fn(real.countDiffLines) };
+});
 
 let seq = 0;
 const msg = (
@@ -94,8 +100,9 @@ describe("turnFileChangesByRow", () => {
     const next = turnFileChangesByRow([...items, say("done")]).get(2)![0];
 
     expect(turnFileCounts(first)).toEqual({ added: 2, removed: 1 });
-    expect(next.ops[0].source).toBe(first.ops[0].source);
+    vi.mocked(countDiffLines).mockClear();
     expect(turnFileCounts(next)).toEqual({ added: 2, removed: 1 });
+    expect(countDiffLines).not.toHaveBeenCalled();
 
     const rewritten = [items[0], edit("/p/a.ts", "one\n", "ONE\n")];
     expect(turnFileCounts(turnFileChangesByRow(rewritten).get(1)![0])).toEqual({
