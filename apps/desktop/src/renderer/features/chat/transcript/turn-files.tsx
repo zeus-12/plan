@@ -46,10 +46,21 @@ function opFragment(op: FileOp): { oldText: string; newText: string } {
     : { oldText: op.oldText, newText: op.newText };
 }
 
+const countCache = new WeakMap<object, { added: number; removed: number }>();
+
+function opCounts(op: FileOp): { added: number; removed: number } {
+  const cached = countCache.get(op.source);
+  if (cached) return cached;
+  const { oldText, newText } = opFragment(op);
+  const counts = countDiffLines(oldText, newText);
+  countCache.set(op.source, counts);
+  return counts;
+}
+
 /**
  * The turn's line counts for one file. Counted by the pill rather than in
  * `turnFileChangesByRow`, which runs over the whole chat on every new message:
- * only pills on screen pay for their diffs.
+ * only pills on screen pay for their diffs, and only once.
  */
 export function turnFileCounts(file: TurnFileChange): {
   added: number;
@@ -57,9 +68,8 @@ export function turnFileCounts(file: TurnFileChange): {
 } {
   let added = 0;
   let removed = 0;
-  for (const op of file.ops.slice(file.firstOp, file.lastOp + 1)) {
-    const { oldText, newText } = opFragment(op);
-    const counts = countDiffLines(oldText, newText);
+  for (let i = file.firstOp; i <= file.lastOp; i++) {
+    const counts = opCounts(file.ops[i]);
     added += counts.added;
     removed += counts.removed;
   }
@@ -145,7 +155,7 @@ function FilePill({
   cwd: string | null;
 }) {
   const hover = useToolPreviewHover();
-  const { added, removed } = useMemo(() => turnFileCounts(file), [file]);
+  const { added, removed } = turnFileCounts(file);
   const [wanted, setWanted] = useState(false);
   // undefined = not read yet, null = unreadable (missing, binary, truncated).
   const [disk, setDisk] = useState<string | null | undefined>(undefined);

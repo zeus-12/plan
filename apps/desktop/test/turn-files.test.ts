@@ -88,6 +88,22 @@ describe("turnFileChangesByRow", () => {
     });
   });
 
+  it("keeps counts across a new message and recounts a rewritten tool call", () => {
+    const items = [prompt("do it"), edit("/p/a.ts", "one\n", "ONE\nTWO\n")];
+    const first = turnFileChangesByRow(items).get(1)![0];
+    const next = turnFileChangesByRow([...items, say("done")]).get(2)![0];
+
+    expect(turnFileCounts(first)).toEqual({ added: 2, removed: 1 });
+    expect(next.ops[0].source).toBe(first.ops[0].source);
+    expect(turnFileCounts(next)).toEqual({ added: 2, removed: 1 });
+
+    const rewritten = [items[0], edit("/p/a.ts", "one\n", "ONE\n")];
+    expect(turnFileCounts(turnFileChangesByRow(rewritten).get(1)![0])).toEqual({
+      added: 1,
+      removed: 1,
+    });
+  });
+
   it("keeps turns separate and leaves file-less turns out", () => {
     const items = [
       prompt("first"),
