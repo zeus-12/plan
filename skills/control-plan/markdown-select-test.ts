@@ -1,12 +1,15 @@
 #!/usr/bin/env -S npx tsx
 /**
- * End-to-end run for selecting text in a Markdown file's preview.
+ * End-to-end run for selecting rendered Markdown: a file's preview, and a pull
+ * request's conversation, where selecting text also opens the note popover.
+ *
+ * Pull request data comes from a stand-in `gh` on the app's PATH.
  *
  *   pnpm -C skills/control-plan exec tsx markdown-select-test.ts [--shots dir] [--keep]
  */
 
 import { execFile } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -34,8 +37,71 @@ A paragraph with **bold words** and \`inline code\` in it.
 
 \`\`\`ts
 const answer = 42;
+const second = 43;
 \`\`\`
 `;
+
+const PR = {
+  number: 7,
+  title: "Fixture pull request",
+  body: `Description to select.\n\n\`\`\`ts\nconst answer = 42;\nconst second = 43;\n\`\`\`\n`,
+  state: "OPEN",
+  isDraft: false,
+  url: "https://example.com/pull/7",
+  author: { login: "octo" },
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
+  mergedAt: null,
+  baseRefName: "main",
+  headRefName: "feature",
+  additions: 1,
+  deletions: 0,
+  commits: [],
+  statusCheckRollup: [],
+};
+const COMMENTS = [
+  {
+    id: 1,
+    user: { login: "reviewer", type: "User" },
+    body: "Comment to select.",
+    created_at: "2026-01-02T00:00:00Z",
+    html_url: "https://example.com/pull/7#1",
+  },
+];
+
+/** Answers only the `gh` calls the PR tab makes; anything else fails. */
+const GH = `#!/bin/sh
+case "$*" in
+  "pr list "*) cat <<'JSON'
+${JSON.stringify([PR])}
+JSON
+  ;;
+  "pr view 7 "*) cat <<'JSON'
+${JSON.stringify(PR)}
+JSON
+  ;;
+  "repo view "*) echo octo/fixture ;;
+  "api repos/octo/fixture/issues/7/comments "*) cat <<'JSON'
+${JSON.stringify(COMMENTS)}
+JSON
+  ;;
+  "api repos/octo/fixture/pulls/7/"*) echo "[]" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+`;
+
+async function installGh(home: string) {
+  const bin = join(DIR, "bin");
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "gh"), GH);
+  await chmod(join(bin, "gh"), 0o755);
+  await writeFile(join(home, ".zshrc"), `export PATH="${bin}:$PATH"\n`);
+  // The app takes PATH from the login shell; a run started inside Plan's own
+  // terminal would otherwise hand it the real dotfiles.
+  process.env.SHELL = "/bin/zsh";
+  delete process.env.ZDOTDIR;
+  delete process.env.USER_ZDOTDIR;
+}
 
 let failures = 0;
 function check(name: string, pass: boolean, detail: unknown) {
@@ -105,9 +171,12 @@ async function dragSelect(cdp: Session, from: Box, to: Box): Promise<string> {
     );
     await sleep(20);
   }
+  // Read before the release: on the PR tab the release opens the note popover,
+  // which takes focus and with it the selection.
+  const selected = await cdp.evaluate<string>(`getSelection().toString()`);
   await mouse("mouseReleased", end, to.y, 0);
   await sleep(200);
-  return cdp.evaluate<string>(`getSelection().toString()`);
+  return selected;
 }
 
 async function shot(cdp: Session, name: string) {
@@ -159,7 +228,7 @@ async function selectionChecks(cdp: Session) {
 
   const code = await boxOf(
     cdp,
-    `[...document.querySelectorAll("pre")].filter(${visible}).find((e) => e.textContent.includes("answer"))`,
+    `[...document.querySelectorAll("pre code > span:nth-child(2)")].find(${visible})`,
   );
   const all = await dragSelect(cdp, heading, code);
   check(
@@ -174,7 +243,87 @@ async function selectionChecks(cdp: Session) {
     ].every((text) => all.includes(text)),
     all,
   );
+  checkNoLineNumbers("preview", all);
   await shot(cdp, "selected");
+}
+
+function checkNoLineNumbers(where: string, selected: string) {
+  check(
+    `${where}: code block line numbers stay out of the selection`,
+    selected.includes("const answer = 42;\nconst second = 43;") &&
+      !selected.split("\n").some((line) => /^\s*\d+\s*$/.test(line)),
+    selected,
+  );
+}
+
+const popoverSource = `[...document.querySelectorAll('button[aria-label^="Source:"]')].find(${visible})?.getAttribute("aria-label")`;
+
+const SAVED_NOTES = `Object.keys(localStorage)
+  .filter((key) => key.startsWith("plan.annotations."))
+  .flatMap((key) => Object.values(JSON.parse(localStorage.getItem(key)).pr).flat())`;
+
+const HIGHLIGHTED = `[...CSS.highlights.get("pending-comment")].map((range) => range.toString())`;
+
+async function prChecks(cdp: Session) {
+  await clickOn(
+    cdp,
+    `[...document.querySelectorAll("[role=tab]")].find((e) => e.innerText.trim() === "PR")`,
+  );
+  await clickOn(
+    cdp,
+    `[...document.querySelectorAll("button")].filter(${visible}).find((b) => b.innerText.includes(${JSON.stringify(PR.title)}))`,
+  );
+  const inCard = (label: string, selector: string) =>
+    boxOf(
+      cdp,
+      `document.querySelector(${JSON.stringify(`[data-pr-label="${label}"] ${selector}`)})`,
+    );
+  const comment = await inCard("@reviewer's comment", "p");
+  const gotComment = await dragSelect(cdp, comment, comment);
+  check(
+    "PR: drag selects a comment",
+    gotComment === "Comment to select.",
+    gotComment,
+  );
+  await sleep(600);
+  const source = await cdp.evaluate<string | undefined>(popoverSource);
+  check(
+    "PR: selecting opens the note popover for that comment",
+    !!source?.includes("@reviewer's comment"),
+    source,
+  );
+  const [highlighted] = await cdp.evaluate<string[]>(HIGHLIGHTED);
+  check(
+    "PR: the selected text stays highlighted while the note box is open",
+    highlighted === "Comment to select.",
+    highlighted,
+  );
+  await shot(cdp, "pr-comment");
+  await cdp.type("note text");
+  await clickOn(
+    cdp,
+    `document.querySelector('button[aria-label^="Add note"]')`,
+  );
+  const [saved] = await cdp.evaluate<{ selectedText: string }[]>(SAVED_NOTES);
+  check(
+    "PR: the note is saved with the selected text",
+    saved?.selectedText === "Comment to select.",
+    saved,
+  );
+  await sleep(400);
+  const leftover = await cdp.evaluate<string[]>(HIGHLIGHTED);
+  check("PR: the highlight clears once saved", leftover.length === 0, leftover);
+
+  const from = await inCard("the PR description", "p");
+  const to = await inCard("the PR description", "pre code > span:nth-child(2)");
+  const all = await dragSelect(cdp, from, to);
+  check(
+    "PR: one drag spans the description's prose and code",
+    all.includes("Description to select."),
+    all,
+  );
+  checkNoLineNumbers("PR", all);
+  await shot(cdp, "pr-description");
 }
 
 async function main() {
@@ -183,6 +332,7 @@ async function main() {
   await writeFile(join(ws.cwd, "notes.md"), NOTES);
   await exec("git", ["-C", ws.cwd, "add", "-A"]);
   await writeProjects(ws);
+  await installGh(ws.home);
   await launch({
     port: PORT,
     repo: REPO,
@@ -199,6 +349,7 @@ async function main() {
     if (!cdp) throw new Error("no Plan window appeared on CDP");
     await openPreview(cdp);
     await selectionChecks(cdp);
+    await prChecks(cdp);
   } catch (e) {
     if (cdp) await shot(cdp, "failure");
     throw e;

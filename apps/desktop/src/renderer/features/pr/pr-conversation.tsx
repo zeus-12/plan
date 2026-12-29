@@ -1,7 +1,8 @@
-import { memo, useCallback, useRef } from "react";
+import { memo, useCallback, useLayoutEffect, useRef } from "react";
 import type { PrComment } from "@/common/shared-types";
 import { Markdown } from "@plan/shared/components/markdown";
 import { CommentPopover } from "@plan/shared/components/comment-popover";
+import { pendingHighlight } from "@plan/shared/lib/comments/pending-highlight";
 import { useCommentSelection } from "@plan/shared/lib/comments/use-comment-selection";
 import { cn } from "@plan/shared/lib/utils";
 
@@ -11,6 +12,11 @@ export interface PrDescription {
   authorIsBot: boolean;
   createdAt: string;
   body: string;
+}
+
+interface ConversationAnchor {
+  label: string;
+  range: Range;
 }
 
 interface Props {
@@ -72,28 +78,38 @@ export const PrConversation = memo(function PrConversation({
       }
       node = node.parentNode;
     }
-    return { data: { label }, selectedText: text };
+    return { data: { label, range: range.cloneRange() }, selectedText: text };
   }, []);
 
   const onCreate = useCallback(
-    (data: { label: string }, selectedText: string, comment: string) => {
+    (data: ConversationAnchor, selectedText: string, comment: string) => {
       onAdd(data.label, selectedText, comment);
     },
     [onAdd],
   );
 
-  const selection = useCommentSelection<{ label: string }>({
+  const selection = useCommentSelection<ConversationAnchor>({
     enabled: active,
     resolve,
     onCreate,
   });
   const pending = selection.pending;
+  const pendingRange = pending?.data.range;
+
+  useLayoutEffect(() => {
+    if (!pendingRange) return;
+    pendingHighlight?.add(pendingRange);
+    return () => {
+      pendingHighlight?.delete(pendingRange);
+    };
+  }, [pendingRange]);
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       <div
         ref={containerRef}
-        className="mx-auto flex w-full max-w-[820px] flex-col gap-3 px-4 py-4"
+        data-tight-selection
+        className="mx-auto flex w-full max-w-[820px] select-text flex-col gap-3 px-4 py-4 [cursor:text]"
       >
         {/* Description — from the fast meta section, so it lands first. */}
         {description ? (

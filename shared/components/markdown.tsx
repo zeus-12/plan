@@ -303,12 +303,12 @@ function CodeBlock({ children }: ComponentPropsWithoutRef<"pre">) {
               i >= numberedCount ? null : (
                 <div
                   key={i}
+                  className="linenum"
+                  data-linenum={i + 1}
                   style={{
                     height: wrap && heights ? heights[i] : CODE_LINE_HEIGHT,
                   }}
-                >
-                  {i + 1}
-                </div>
+                />
               ),
             )}
           </div>

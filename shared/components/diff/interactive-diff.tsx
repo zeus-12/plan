@@ -44,6 +44,7 @@ import { computeFoldRanges } from "../../code-folding/folding";
 import { textBoundaryAt } from "../../lib/text/dom-text";
 import { cn, toggleInSet } from "../../lib/utils";
 import { useCommentSelection } from "../../lib/comments/use-comment-selection";
+import { pendingHighlight } from "../../lib/comments/pending-highlight";
 import { useTextFind } from "../../lib/text/use-text-find";
 import { CommentPopover } from "../comment-popover";
 import { FindWidget } from "../find-widget";
@@ -63,37 +64,6 @@ const EMPTY_LINE_TOKENS: SyntaxToken[][] = [];
 // Stable default for the annotations prop — a `= []` default would mint a new
 // identity every render and invalidate the memoized row trees for nothing.
 const EMPTY_ANNOTATIONS: Annotation[] = [];
-// The pending-comment highlight (the selection kept visible while the comment
-// popover is open, after the popover's focus clears the native selection)
-// paints through the CSS Highlight API: a Range in this registry entry, styled
-// by ::highlight(pending-comment) in each app's global CSS. Painting it as
-// per-line span decorations instead would make `pending` an input of the
-// memoized row trees — rebuilding every row on each selection commit, the last
-// per-gesture full rebuild. Guarded for SSR/engines without the API; when
-// unsupported, hlsForLine falls back to span painting.
-// The ::highlight() rule is injected at runtime (not static CSS) because this
-// component is shared and Turbopack's CSS parser (web build) rejects the
-// ::highlight() syntax — same approach as the chat surface's highlights.
-const pendingHl =
-  typeof Highlight !== "undefined" &&
-  typeof CSS !== "undefined" &&
-  "highlights" in CSS
-    ? new Highlight()
-    : null;
-if (pendingHl) {
-  CSS.highlights.set("pending-comment", pendingHl);
-  const STYLE_ID = "diff-pending-comment-highlight";
-  if (!document.getElementById(STYLE_ID)) {
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
-    style.textContent = `
-::highlight(pending-comment) {
-  background-color: var(--selection-bg);
-}
-`;
-    document.head.appendChild(style);
-  }
-}
 // Stable empty list for the searchable visible-line set while find is closed.
 const EMPTY_VISIBLE_LINES: DiffLine[] = [];
 const LINE_HEIGHT_PX = 22;
@@ -1415,8 +1385,8 @@ export function InteractiveDiff({
   const pending = selection.pending;
   // Span-painting fallback for engines without the Highlight API. Null on
   // modern engines, so the row-tree memo deps stay inert across selection
-  // commits and the pending paint goes through pendingHl instead.
-  const pendingFallback = pendingHl ? null : pending;
+  // commits and the pending paint goes through pendingHighlight instead.
+  const pendingFallback = pendingHighlight ? null : pending;
 
   function submitEdit(comment: string) {
     if (!editing || !onUpdateAnnotation) return;
@@ -1831,14 +1801,14 @@ export function InteractiveDiff({
                     {!isFirstVersion && (
                       <td
                         contentEditable={false}
-                        className="diff-linenum"
+                        className="linenum"
                         data-linenum={item.oldNum ?? ""}
                         style={numCellStyle(vt, item.type === "add")}
                       />
                     )}
                     <td
                       contentEditable={false}
-                      className="diff-linenum"
+                      className="linenum"
                       data-linenum={item.newNum ?? ""}
                       style={{
                         ...numCellStyle(vt, item.type === "remove"),
@@ -1948,7 +1918,7 @@ export function InteractiveDiff({
       <tr key={key} data-dline={line.idx} data-srow={rowKey} className="group">
         <td
           contentEditable={false}
-          className="diff-linenum"
+          className="linenum"
           data-linenum={hideNum ? "" : (num ?? "")}
           style={{
             ...numCellStyle(vt, hideNum),
@@ -2330,20 +2300,21 @@ export function InteractiveDiff({
     return range;
   }
 
-  // Paint the pending-comment highlight (see pendingHl at module scope).
+  // Painted as a Range, not per-line spans: spans would make `pending` an input
+  // of the memoized row trees and rebuild every row on each selection commit.
   // Re-anchored after any row-tree rebuild, which replaces the text nodes the
   // Range points into.
   const pendingRangeRef = useRef<Range | null>(null);
   useLayoutEffect(() => {
-    if (!pendingHl) return;
+    if (!pendingHighlight) return;
     if (pendingRangeRef.current) {
-      pendingHl.delete(pendingRangeRef.current);
+      pendingHighlight.delete(pendingRangeRef.current);
       pendingRangeRef.current = null;
     }
     if (!pending) return;
     const range = rangeForAnchor(pending.data);
     if (range) {
-      pendingHl.add(range);
+      pendingHighlight.add(range);
       pendingRangeRef.current = range;
     }
     // rangeForAnchor reads only dep-covered values (effectiveViewMode, dLines)
@@ -2359,8 +2330,8 @@ export function InteractiveDiff({
   ]);
   useEffect(
     () => () => {
-      if (pendingHl && pendingRangeRef.current) {
-        pendingHl.delete(pendingRangeRef.current);
+      if (pendingHighlight && pendingRangeRef.current) {
+        pendingHighlight.delete(pendingRangeRef.current);
       }
     },
     [],
