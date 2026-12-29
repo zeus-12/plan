@@ -127,9 +127,9 @@ function readCell(
       return;
     }
     text += node.nodeValue;
-    for (const chunk of (node.nodeValue ?? "").split(/(\s+)/)) {
+    for (const chunk of (node.nodeValue ?? "").split(/([ \t\n]+)/)) {
       if (!chunk) continue;
-      if (/^\s/.test(chunk)) {
+      if (/^[ \t\n]/.test(chunk)) {
         space = textWidth(" ", font);
         joins = false;
         continue;
@@ -254,7 +254,7 @@ class SizedTable {
     if (wide || this.width === 0) return false;
     if (pane === this.pane && this.content?.fonts === fonts.body) return false;
     this.pane = pane;
-    this.key = "";
+    this.placed = false;
     delete this.table.dataset.sized;
     this.table.removeAttribute("style");
     this.table.querySelector("colgroup")!.replaceChildren();

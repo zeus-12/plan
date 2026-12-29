@@ -428,6 +428,21 @@ async function growing(cdp: Session, ws: Workspace) {
     frames.every(([, sized]) => sized),
   );
 
+  // The same rows under a list item, where the table can't outgrow its column.
+  const nested = (rows: number) =>
+    `- Checks:\n\n${table(WIDE_ROWS.slice(0, rows)).replace(/^/gm, "  ")}`;
+  const nestedWidths: number[] = [];
+  for (let rows = 2; rows <= 5; rows++) {
+    await writeChat(ws, "Tables Growing", nested(rows));
+    await sleep(700);
+    nestedWidths.push((await look(cdp)).tables.at(-1)!.width);
+  }
+  check(
+    "a table in a list never gets narrower as rows arrive",
+    nestedWidths.every((w, i) => i === 0 || w >= nestedWidths[i - 1] - 1),
+    nestedWidths,
+  );
+
   await openText(cdp, "Tables Shapes");
   const grown = [...WIDE_ROWS, WIDE_ROWS[1].with(3, "+1,234,567 / -58")];
   await writeChat(ws, "Tables Growing", table(grown));

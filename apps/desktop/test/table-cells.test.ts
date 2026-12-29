@@ -31,6 +31,12 @@ describe("marked table cells", () => {
     expect(cells(html)[1]).toContain('data-end=""');
   });
 
+  it("reads raw HTML as the text it renders as", () => {
+    const html = render("| A |\n|---|\n| 1000<br>2000 |");
+    expect(html).toContain("1000&lt;br&gt;2000");
+    expect(html).not.toContain("data-whole");
+  });
+
   it("marks a table with pictures, which the browser sizes", () => {
     const table = (cell: string) => render(`| A |\n|---|\n| ${cell} |`);
     expect(table("![x](https://example.com/x.png)")).toContain("data-media");

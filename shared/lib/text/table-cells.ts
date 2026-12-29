@@ -6,7 +6,8 @@ const childrenNamed = (node: Element, ...names: string[]): Element[] =>
   node.children.filter(isElement).filter((c) => names.includes(c.tagName));
 
 const textOf = (node: ElementContent): string =>
-  node.type === "text"
+  // Raw HTML such as <br> renders as the text it is.
+  node.type === "text" || node.type === "raw"
     ? node.value
     : isElement(node)
       ? node.children.map(textOf).join("")
