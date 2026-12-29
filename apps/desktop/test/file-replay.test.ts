@@ -11,10 +11,18 @@ const edit = (
   newText: string,
   replaceAll = false,
   row = 0,
-): FileOp => ({ kind: "edit", row, oldText, newText, replaceAll });
+): FileOp => ({
+  kind: "edit",
+  source: {},
+  row,
+  oldText,
+  newText,
+  replaceAll,
+});
 
 const write = (content: string, row = 0): FileOp => ({
   kind: "write",
+  source: {},
   row,
   content,
 });

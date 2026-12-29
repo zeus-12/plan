@@ -27,7 +27,13 @@
 import type { ConversationMessage } from "@/common/shared-types";
 import { isPlanFilePath } from "./plan-versions";
 
-export interface FileEditOp {
+interface FileOpBase {
+  /** The tool call's own input for this op. Ops are rebuilt on every new
+   *  message but this object isn't, so it is what per-op caches key on. */
+  source: object;
+}
+
+export interface FileEditOp extends FileOpBase {
   kind: "edit";
   /** Row (message index) this op came from — how ops map back to turns. */
   row: number;
@@ -36,7 +42,7 @@ export interface FileEditOp {
   replaceAll: boolean;
 }
 
-export interface FileWriteOp {
+export interface FileWriteOp extends FileOpBase {
   kind: "write";
   row: number;
   content: string;
@@ -67,7 +73,7 @@ export function opsFromToolUse(
     case "Write": {
       const content = asStr(o.content);
       if (!content) return null;
-      return { path, ops: [{ kind: "write", row, content }] };
+      return { path, ops: [{ kind: "write", source: o, row, content }] };
     }
     case "Edit": {
       const oldText = asStr(o.old_string);
@@ -78,6 +84,7 @@ export function opsFromToolUse(
         ops: [
           {
             kind: "edit",
+            source: o,
             row,
             oldText,
             newText,
@@ -94,6 +101,7 @@ export function opsFromToolUse(
         .map(
           (e): FileEditOp => ({
             kind: "edit",
+            source: e,
             row,
             oldText: asStr(e.old_string),
             newText: asStr(e.new_string),

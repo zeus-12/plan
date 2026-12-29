@@ -10,6 +10,7 @@ import {
 import {
   buildDiffLines,
   buildSplitRows,
+  countDiffLines,
   diffAnchorLines,
   diffAnchorMatches,
   filterUnchangedLines,
@@ -481,5 +482,26 @@ describe("diff comment anchors", () => {
         side: "right",
       }),
     ).toEqual({ startLine: 1, endLine: 3 });
+  });
+});
+
+describe("countDiffLines", () => {
+  const cases: [string, string][] = [
+    ["", ""],
+    ["", "a\nb"],
+    ["a\nb\n", ""],
+    ["a", "a\n"],
+    ["\n", "\n\n"],
+    ["a\nb\nc", "a\nB\nc\nd"],
+    ["one\ntwo\nthree\n", "three\none\ntwo\n"],
+    ["a\r\nb\r\n", "a\nb\n"],
+  ];
+
+  it.each(cases)("matches buildDiffLines for %j -> %j", (from, to) => {
+    const lines = buildDiffLines(from, to);
+    expect(countDiffLines(from, to)).toEqual({
+      added: lines.filter((l) => l.type === "add").length,
+      removed: lines.filter((l) => l.type === "remove").length,
+    });
   });
 });

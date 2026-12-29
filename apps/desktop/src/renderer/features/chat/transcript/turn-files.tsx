@@ -17,7 +17,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { buildDiffLines } from "@plan/shared/lib/diff/diff";
+import { countDiffLines } from "@plan/shared/lib/diff/diff";
 import { basename, relativeToCwd } from "@plan/shared/lib/path";
 import { languageFromPath } from "@plan/shared/lib/syntax/highlight";
 import type { ConversationMessage } from "@/common/shared-types";
@@ -38,8 +38,6 @@ export interface TurnFileChange {
   /** This turn's slice of `ops`, inclusive. */
   firstOp: number;
   lastOp: number;
-  added: number;
-  removed: number;
 }
 
 function opFragment(op: FileOp): { oldText: string; newText: string } {
@@ -48,21 +46,34 @@ function opFragment(op: FileOp): { oldText: string; newText: string } {
     : { oldText: op.oldText, newText: op.newText };
 }
 
-const countCache = new WeakMap<FileOp, { added: number; removed: number }>();
+const countCache = new WeakMap<object, { added: number; removed: number }>();
 
 function opCounts(op: FileOp): { added: number; removed: number } {
-  const cached = countCache.get(op);
+  const cached = countCache.get(op.source);
   if (cached) return cached;
   const { oldText, newText } = opFragment(op);
+  const counts = countDiffLines(oldText, newText);
+  countCache.set(op.source, counts);
+  return counts;
+}
+
+/**
+ * The turn's line counts for one file. Counted by the pill rather than in
+ * `turnFileChangesByRow`, which runs over the whole chat on every new message:
+ * only pills on screen pay for their diffs, and only once.
+ */
+export function turnFileCounts(file: TurnFileChange): {
+  added: number;
+  removed: number;
+} {
   let added = 0;
   let removed = 0;
-  for (const line of buildDiffLines(oldText, newText)) {
-    if (line.type === "add") added++;
-    else if (line.type === "remove") removed++;
+  for (let i = file.firstOp; i <= file.lastOp; i++) {
+    const counts = opCounts(file.ops[i]);
+    added += counts.added;
+    removed += counts.removed;
   }
-  const counts = { added, removed };
-  countCache.set(op, counts);
-  return counts;
+  return { added, removed };
 }
 
 /**
@@ -95,12 +106,9 @@ export function turnFileChangesByRow(
     ops.forEach((op, i) => {
       const row = turnEnd[op.row];
       if (row < 0) return;
-      const { added, removed } = opCounts(op);
       const existing = perTurn.get(row);
       if (existing) {
         existing.lastOp = i;
-        existing.added += added;
-        existing.removed += removed;
         return;
       }
       perTurn.set(row, {
@@ -109,8 +117,6 @@ export function turnFileChangesByRow(
         ops,
         firstOp: i,
         lastOp: i,
-        added,
-        removed,
       });
     });
     for (const [row, change] of perTurn) {
@@ -149,6 +155,7 @@ function FilePill({
   cwd: string | null;
 }) {
   const hover = useToolPreviewHover();
+  const { added, removed } = turnFileCounts(file);
   const [wanted, setWanted] = useState(false);
   // undefined = not read yet, null = unreadable (missing, binary, truncated).
   const [disk, setDisk] = useState<string | null | undefined>(undefined);
@@ -201,13 +208,11 @@ function FilePill({
         className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-[5px] font-[family-name:var(--font-mono)] text-[11px] leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--text-tertiary)]"
       >
         <span className="min-w-0 truncate">{basename(file.path)}</span>
-        {file.added > 0 && (
-          <span style={{ color: "var(--diff-add-bar)" }}>+{file.added}</span>
+        {added > 0 && (
+          <span style={{ color: "var(--diff-add-bar)" }}>+{added}</span>
         )}
-        {file.removed > 0 && (
-          <span style={{ color: "var(--diff-remove-bar)" }}>
-            −{file.removed}
-          </span>
+        {removed > 0 && (
+          <span style={{ color: "var(--diff-remove-bar)" }}>−{removed}</span>
         )}
       </span>
       {/* Held back until the read settles: opening on fragments and swapping to

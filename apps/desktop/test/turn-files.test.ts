@@ -1,6 +1,15 @@
-import { describe, expect, it } from "vitest";
-import { turnFileChangesByRow } from "@/renderer/features/chat/transcript/turn-files";
+import { describe, expect, it, vi } from "vitest";
+import { countDiffLines } from "@plan/shared/lib/diff/diff";
+import {
+  turnFileChangesByRow,
+  turnFileCounts,
+} from "@/renderer/features/chat/transcript/turn-files";
 import type { ConversationMessage, MessagePart } from "@/common/shared-types";
+
+vi.mock("@plan/shared/lib/diff/diff", async (load) => {
+  const real = await load<{ countDiffLines: typeof countDiffLines }>();
+  return { ...real, countDiffLines: vi.fn(real.countDiffLines) };
+});
 
 let seq = 0;
 const msg = (
@@ -69,8 +78,7 @@ describe("turnFileChangesByRow", () => {
 
     expect(files).toHaveLength(1);
     expect(files[0].lastOp - files[0].firstOp + 1).toBe(2);
-    expect(files[0].added).toBe(2);
-    expect(files[0].removed).toBe(3);
+    expect(turnFileCounts(files[0])).toEqual({ added: 2, removed: 3 });
   });
 
   it("counts a Write as an all-added file", () => {
@@ -79,11 +87,27 @@ describe("turnFileChangesByRow", () => {
       write("/p/new.ts", "a\nb\nc\n"),
     ]).get(1)!;
 
-    expect(files[0].added).toBe(3);
-    expect(files[0].removed).toBe(0);
+    expect(turnFileCounts(files[0])).toEqual({ added: 3, removed: 0 });
     expect(files[0].ops[files[0].firstOp]).toMatchObject({
       kind: "write",
       content: "a\nb\nc\n",
+    });
+  });
+
+  it("keeps counts across a new message and recounts a rewritten tool call", () => {
+    const items = [prompt("do it"), edit("/p/a.ts", "one\n", "ONE\nTWO\n")];
+    const first = turnFileChangesByRow(items).get(1)![0];
+    const next = turnFileChangesByRow([...items, say("done")]).get(2)![0];
+
+    expect(turnFileCounts(first)).toEqual({ added: 2, removed: 1 });
+    vi.mocked(countDiffLines).mockClear();
+    expect(turnFileCounts(next)).toEqual({ added: 2, removed: 1 });
+    expect(countDiffLines).not.toHaveBeenCalled();
+
+    const rewritten = [items[0], edit("/p/a.ts", "one\n", "ONE\n")];
+    expect(turnFileCounts(turnFileChangesByRow(rewritten).get(1)![0])).toEqual({
+      added: 1,
+      removed: 1,
     });
   });
 

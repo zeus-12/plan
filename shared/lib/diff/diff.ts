@@ -100,6 +100,21 @@ export function buildDiffLines(
   return result;
 }
 
+/** Only the added/removed totals of `buildDiffLines`, without the word and move
+ *  passes that decorate its lines and cost most of its time. */
+export function countDiffLines(
+  oldText: string,
+  newText: string,
+): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const change of diffLines(oldText, newText)) {
+    if (change.added) added += change.count;
+    else if (change.removed) removed += change.count;
+  }
+  return { added, removed };
+}
+
 function computeWordDiffs(lines: DiffLine[]): void {
   let i = 0;
   while (i < lines.length) {
