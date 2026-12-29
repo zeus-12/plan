@@ -2134,7 +2134,10 @@ function FileViewerImpl({
       ) : previewing ? (
         <div className="min-h-0 flex-1 overflow-auto">
           {assetBase ? (
-            <div className="mx-auto max-w-[76ch] px-8 py-6">
+            <div
+              data-tight-selection
+              className="mx-auto max-w-[76ch] select-text px-8 py-6 [cursor:text]"
+            >
               <Markdown
                 content={text}
                 resolveAssetSrc={resolveAssetSrc}
