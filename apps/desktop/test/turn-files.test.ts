@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { turnFileChangesByRow } from "@/renderer/features/chat/transcript/turn-files";
+import {
+  turnFileChangesByRow,
+  turnFileCounts,
+} from "@/renderer/features/chat/transcript/turn-files";
 import type { ConversationMessage, MessagePart } from "@/common/shared-types";
 
 let seq = 0;
@@ -69,8 +72,7 @@ describe("turnFileChangesByRow", () => {
 
     expect(files).toHaveLength(1);
     expect(files[0].lastOp - files[0].firstOp + 1).toBe(2);
-    expect(files[0].added).toBe(2);
-    expect(files[0].removed).toBe(3);
+    expect(turnFileCounts(files[0])).toEqual({ added: 2, removed: 3 });
   });
 
   it("counts a Write as an all-added file", () => {
@@ -79,8 +81,7 @@ describe("turnFileChangesByRow", () => {
       write("/p/new.ts", "a\nb\nc\n"),
     ]).get(1)!;
 
-    expect(files[0].added).toBe(3);
-    expect(files[0].removed).toBe(0);
+    expect(turnFileCounts(files[0])).toEqual({ added: 3, removed: 0 });
     expect(files[0].ops[files[0].firstOp]).toMatchObject({
       kind: "write",
       content: "a\nb\nc\n",
