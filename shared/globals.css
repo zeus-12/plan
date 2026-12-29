@@ -147,6 +147,123 @@ body {
 }
 
 /*
+ * Markdown tables (see markdown-table.tsx). Until the component has sized one,
+ * and wherever it can't, the browser's own layout holds.
+ */
+.md-table-frame {
+  flex: none;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.md-table {
+  --cell-x: 12px;
+  width: max-content;
+  max-width: 100%;
+  /* Collapsed borders would scroll out from under a pinned first column. */
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.9em;
+  /* Whole pixels, or a pinned column's row lines drift from its neighbours'. */
+  line-height: round(1.7em, 1px);
+}
+/* A bubble takes its width from the unsized table: leave the layout, which
+   rounds up to whole pixels, that much room. */
+.md-table:not([data-sized], [data-media]) {
+  margin-right: 16px;
+}
+.md-table[data-sized] {
+  max-width: none;
+  table-layout: fixed;
+}
+.md-table :is(th, td) {
+  border: solid var(--border);
+  border-width: 0 1px 1px 0;
+  padding: 0.375rem var(--cell-x);
+  text-align: left;
+  vertical-align: top;
+  /* The prose root lets words break anywhere, which would shrink a column to
+     one letter. Cells opt out; code may still break, so identifiers fit. */
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+.md-table :is(th, td):first-child {
+  border-left-width: 1px;
+}
+.md-table th {
+  border-top-width: 1px;
+  font-weight: 600;
+  text-wrap: balance;
+  vertical-align: bottom;
+}
+.md-table code {
+  overflow-wrap: anywhere;
+}
+/* Numbers, ids and marks stay in one piece. */
+.md-table [data-whole] {
+  white-space: nowrap;
+}
+/* Buttons a host adds to a cell would shrink to a column measured without
+   them, and hide how much room they need. */
+.md-table:not([data-media]) [data-find-skip] > * {
+  min-width: max-content;
+}
+.md-table [data-end] {
+  text-align: right;
+}
+.md-table td[data-end] {
+  font-variant-numeric: tabular-nums;
+}
+.md-table [data-seam="right"] {
+  padding-right: calc(var(--cell-x) + 4px);
+}
+.md-table [data-seam="left"] {
+  padding-left: calc(var(--cell-x) + 4px);
+}
+/* Only where the surface is the page's own, since it has to cover the rest. */
+[data-wide-tables] .md-table[data-sticky] :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg);
+}
+/* Its own layer, so a pinned column snaps to the same pixels as the rest. */
+.md-table-frame[data-scrolls] {
+  will-change: transform;
+}
+/* More to the right: the edge fades until the end is reached. */
+@supports (animation-timeline: scroll(self inline)) {
+  .md-table-frame[data-scrolls] {
+    mask-image: linear-gradient(
+      to left,
+      transparent,
+      black var(--md-table-fade)
+    );
+    animation: md-table-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+@property --md-table-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 24px;
+}
+@keyframes md-table-fade {
+  95% {
+    --md-table-fade: 24px;
+  }
+  to {
+    --md-table-fade: 0px;
+  }
+}
+/* A resized window or a wider new row glides to its new width. */
+@media (prefers-reduced-motion: no-preference) {
+  .md-table-frame[data-glides],
+  .md-table-frame[data-glides] col {
+    transition: width 200ms cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
+/*
  * Comment popover entrance. Scales from the anchor corner (the component sets
  * `transform-origin` to match which side of the selection it opened on) so the
  * card reads as coming out of the highlighted text rather than appearing over

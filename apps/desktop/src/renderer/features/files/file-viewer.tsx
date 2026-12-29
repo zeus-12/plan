@@ -2132,10 +2132,11 @@ function FileViewerImpl({
       ) : previewing && !previewingMarkdown ? (
         <LivePreview encoded={encoded} path={path} active={active} />
       ) : previewing ? (
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="min-h-0 flex-1 overflow-auto" data-table-room>
           {assetBase ? (
             <div
               data-tight-selection
+              data-wide-tables
               className="mx-auto max-w-[76ch] select-text px-8 py-6 [cursor:text]"
             >
               <Markdown

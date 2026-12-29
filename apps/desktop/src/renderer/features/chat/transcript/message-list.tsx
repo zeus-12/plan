@@ -815,9 +815,9 @@ function rangeForCover(root: HTMLElement, cover: PartCover): Range | null {
  * part addressing all live on the shared {@link PartView} now, so this is just
  * the renderer.
  */
-function MarkdownText({ text }: { text: string }) {
+function MarkdownText({ text, wide }: { text: string; wide?: boolean }) {
   return (
-    <div className="[cursor:text]">
+    <div className="[cursor:text]" data-wide-tables={wide ? "" : undefined}>
       <Markdown content={text} />
     </div>
   );
@@ -1374,6 +1374,7 @@ export function renderPartContent({
           text={
             message.role === "user" ? unwrapPastedContent(part.text) : part.text
           }
+          wide={message.role === "assistant"}
         />
       );
     }
@@ -2626,6 +2627,7 @@ export const MessageList = memo(function MessageList({
             <div
               ref={parentRef}
               data-tight-selection
+              data-table-room
               // overflow-anchor:none — useRowWindow absorbs height changes above the
               // reader itself; Blink correcting the same shift again doubles it.
               className="chat-transcript h-full overflow-auto pt-3 pb-6 [overflow-anchor:none]"
