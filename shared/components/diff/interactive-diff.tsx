@@ -51,6 +51,7 @@ import { FindWidget } from "../find-widget";
 import { LineContent, EMPTY_TOKENS, EMPTY_HLS, type Hl } from "./line-content";
 import { MergeOverlay } from "./merge-overlay";
 import type { ExpandedSeparators } from "../../lib/diff/expanded-separators";
+import { useAlignedRows } from "../../lib/diff/use-aligned-rows";
 import { useLineWindow } from "../../lib/diff/use-line-window";
 import { useReadonlyCaretHost } from "../../lib/diff/use-readonly-caret-host";
 
@@ -466,8 +467,10 @@ export function InteractiveDiff({
   // own, so it is resolved when the content node attaches — an effect can run
   // before that node exists, and would then latch null forever.
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null);
+  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
   const attachContent = useCallback((node: HTMLDivElement | null) => {
     contentRef.current = node;
+    setContentEl(node);
     setScrollEl(node ? findScrollParent(node) : null);
   }, []);
 
@@ -515,6 +518,14 @@ export function InteractiveDiff({
   const splitVisible = useMemo(
     () => splitRows.map((_, i) => i).filter((i) => !splitFold.hidden.has(i)),
     [splitRows, splitFold],
+  );
+
+  // Before the windows: they measure the rows this levels.
+  useAlignedRows(
+    contentEl,
+    "data-srow",
+    effectiveViewMode === "split" && settings.lineWrap,
+    [splitRows, collapsedFolds, settings.fontSize],
   );
 
   // One window per view. Only the active one drives anything, but both are
@@ -1607,7 +1618,7 @@ export function InteractiveDiff({
     fontSize: GUTTER_FONT_SIZE,
     padding: "0 8px",
     textAlign: "right",
-    verticalAlign: "middle",
+    verticalAlign: "top",
     userSelect: "none",
     whiteSpace: "nowrap",
   });
@@ -1616,6 +1627,7 @@ export function InteractiveDiff({
     position: "relative", // anchors the fold chevron in the left padding
     minHeight: LINE_HEIGHT_PX,
     lineHeight: `${LINE_HEIGHT_PX}px`,
+    verticalAlign: "top",
     fontSize: settings.fontSize,
     color: "var(--text)",
     background: lineBg(type),
