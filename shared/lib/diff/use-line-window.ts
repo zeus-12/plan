@@ -59,11 +59,14 @@ export function useLineWindow(
   generation: unknown,
   /**
    * Anything that changes how tall a row renders without changing which row it
-   * is — font size, line wrap, an inline comment appearing. A new value forces
-   * every rendered row to be measured again; without one, typing in find would
-   * re-measure hundreds of rows per keystroke for no reason.
+   * is, for every row at once — font size, line wrap. A new value drops every
+   * measurement; without one, typing in find would re-measure hundreds of rows
+   * per keystroke for no reason.
    */
   layoutToken: unknown,
+  /** Identity of the comments under rows. A new value re-measures, but keeps the
+   *  old heights until then: dropping them all throws the reader elsewhere. */
+  inlineContent: unknown,
   /** Attribute carrying a row's key. Unified and split share one scroller, so
    *  each needs its own name or one view measures the other's rows. */
   rowAttr: string,
@@ -104,6 +107,9 @@ export function useLineWindow(
   const restorePending = useRef(false);
   const generationRef = useRef(generation);
   const layoutRef = useRef(layoutToken);
+  const inlineContentRef = useRef(inlineContent);
+  /** Rows whose stored height is due a re-measure when they next render. */
+  const unverified = useRef(new Set<number>());
   const keysRef = useRef<number[] | null>(null);
   /** Measure every rendered row, not just the ones never seen. */
   const remeasureAll = useRef(true);
@@ -138,10 +144,17 @@ export function useLineWindow(
   // where the document is the wrong height and the browser clamps the scroll.
   const forget = useCallback(() => {
     heights.current = new Map();
+    unverified.current = new Set();
     measuredTotal.current = 0;
     measuredCount.current = 0;
     remeasureAll.current = true;
   }, []);
+  // The other view owns the scroll now, so neither the row nor the window held
+  // here will match where the reader is when this one comes back.
+  if (!active) {
+    anchor.current = null;
+    placed.current = false;
+  }
   let dirty = false;
   if (generationRef.current !== generation) {
     generationRef.current = generation;
@@ -159,6 +172,11 @@ export function useLineWindow(
     // Their row is still their row, though, so hold it across the change.
     restorePending.current = anchor.current !== null;
     dirty = true;
+  }
+  if (inlineContentRef.current !== inlineContent) {
+    inlineContentRef.current = inlineContent;
+    unverified.current = new Set(heights.current.keys());
+    restorePending.current = anchor.current !== null;
   }
   if (keysRef.current !== keys) {
     // A fold collapsed or expanded. The surviving rows keep their keys, so they
@@ -200,10 +218,13 @@ export function useLineWindow(
       const top = el.scrollTop;
 
       const at = indexAt(top);
-      anchor.current = {
-        key: keys[at],
-        offset: top - (prefix.current[at] ?? 0),
-      };
+      // Mid-restore the document can still be too short to reach the reader's
+      // row, so the offset is clamped and names some other row.
+      if (!restorePending.current)
+        anchor.current = {
+          key: keys[at],
+          offset: top - (prefix.current[at] ?? 0),
+        };
 
       const firstWanted = indexAt(top - RENDER_MARGIN * vh);
       const lastWanted = indexAt(top + vh + RENDER_MARGIN * vh);
@@ -290,7 +311,8 @@ export function useLineWindow(
       for (const node of table.querySelectorAll<HTMLElement>(`[${rowAttr}]`)) {
         const key = Number(node.getAttribute(rowAttr));
         if (!Number.isInteger(key)) continue;
-        if (!full && heights.current.has(key)) continue;
+        if (!full && heights.current.has(key) && !unverified.current.has(key))
+          continue;
         const group = column.get(key);
         if (group) group.push(node);
         else column.set(key, [node]);
@@ -304,6 +326,7 @@ export function useLineWindow(
 
     let changed = false;
     for (const [key, h] of seen) {
+      unverified.current.delete(key);
       const was = heights.current.get(key);
       if (was !== undefined && Math.abs(was - h) <= 0.5) continue;
       heights.current.set(key, h);

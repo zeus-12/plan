@@ -519,13 +519,13 @@ export function InteractiveDiff({
 
   // One window per view. Only the active one drives anything, but both are
   // hooks, so both are called every render.
-  // Everything that changes a row's height without changing which row it is.
-  const rowLayoutToken = `${settings.fontSize}|${settings.lineWrap}|${annotations.length}`;
+  const rowLayoutToken = `${settings.fontSize}|${settings.lineWrap}`;
   const unifiedWindow = useLineWindow(
     scrollEl,
     unifiedVisible,
     expandedFiltered,
     rowLayoutToken,
+    annotations,
     "data-urow",
     effectiveViewMode !== "split",
   );
@@ -534,6 +534,7 @@ export function InteractiveDiff({
     splitVisible,
     splitRows,
     rowLayoutToken,
+    annotations,
     "data-srow",
     effectiveViewMode === "split",
   );
