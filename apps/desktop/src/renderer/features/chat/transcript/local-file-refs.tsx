@@ -168,7 +168,7 @@ function FileLink({
         {children}
       </a>
       <Skipped>
-        <span className="mx-1.5 inline-flex align-[-0.3em]">
+        <span className="mx-1.5 inline-flex align-middle">
           <OpenPathMenu
             path={loc.absPath}
             line={loc.line}

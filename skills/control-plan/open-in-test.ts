@@ -351,6 +351,52 @@ async function mainProcessAnswers(cdp: Session, ws: { cwd: string }) {
   check("refusing did not launch Preview", (await previewRunning()) === before);
 }
 
+/** The inline button against the prose it follows: offsets below it, and height it adds to the line, in px. */
+const INLINE_BUTTON_FIT = `(() => {
+  const link = [...document.querySelectorAll(".chat-transcript a")].find((a) =>
+    a.innerText.trim() === "file.ts:42" && a.getBoundingClientRect().height > 0);
+  const label = [...(link?.parentElement.querySelectorAll("button span") ?? [])]
+    .find((s) => s.innerText.trim() === "Open");
+  if (!label) return null;
+  const probe = (parent, height, verticalAlign) => {
+    const el = document.createElement("span");
+    el.style.cssText =
+      "display:inline-block;width:0;height:" + height + ";vertical-align:" + verticalAlign;
+    parent.append(el);
+    const r = el.getBoundingClientRect();
+    el.remove();
+    return r;
+  };
+  const baseline = probe(link, "0", "baseline").bottom;
+  const xHeight = probe(link, "1ex", "baseline").height;
+  const line = link.parentElement;
+  const box = label.closest("button").parentElement.getBoundingClientRect();
+  return {
+    label: probe(label, "0", "baseline").bottom - baseline,
+    centre: (box.top + box.bottom) / 2 - (baseline - xHeight / 2),
+    added: line.getBoundingClientRect().height - parseFloat(getComputedStyle(line).lineHeight),
+  };
+})()`;
+
+async function inlineButtonAlignment(cdp: Session) {
+  console.log("— the button beside a link lines up with the sentence");
+  const fit = await waitFor<{ label: number; centre: number; added: number }>(
+    cdp,
+    INLINE_BUTTON_FIT,
+  );
+  await shot(cdp, "inline-button-alignment");
+  check(
+    "its label shares the sentence's baseline, its box is centred on the text",
+    fit != null && Math.abs(fit.label) <= 1 && Math.abs(fit.centre) <= 1,
+    fit,
+  );
+  check(
+    "it adds no space above or below the line",
+    fit != null && Math.abs(fit.added) < 0.5,
+    fit,
+  );
+}
+
 async function transcriptMenus(cdp: Session) {
   console.log("— transcript menus");
   const source = await offered(cdp, "file.ts", "project-source-menu");
@@ -451,6 +497,7 @@ async function main() {
     await installedAppsHaveIcons(cdp);
     await mainProcessAnswers(cdp, ws);
     await openChat(cdp);
+    await inlineButtonAlignment(cdp);
     await transcriptMenus(cdp);
     await opensInPlan(cdp);
   } finally {
