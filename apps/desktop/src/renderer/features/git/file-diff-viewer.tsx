@@ -23,9 +23,8 @@ import {
   languageFromPath,
 } from "@plan/shared/lib/syntax/highlight";
 import {
+  anchoredAnnotations,
   buildDiffLines,
-  diffAnchorMatches,
-  type DiffLine,
 } from "@plan/shared/lib/diff/diff";
 import {
   canFormat,
@@ -305,30 +304,23 @@ function FileDiffViewerImpl({
   const viewNewText =
     formatActive && formatted ? formatted.newText : (contents?.newText ?? "");
 
-  // Comment offsets index the diff's own flat line text, so staleness is checked
-  // against diff lines — one set per view the user can be looking at (raw and,
-  // once computed, formatted), so toggling "Format" never invalidates a comment.
-  const anchorViews = useMemo(() => {
-    const views: DiffLine[][] = [];
-    if (contents && !contents.binary)
-      views.push(buildDiffLines(contents.oldText, contents.newText));
-    if (formatted)
-      views.push(buildDiffLines(formatted.oldText, formatted.newText));
-    return views;
-  }, [contents, formatted]);
-
-  // Drop a comment only once we can prove its anchor is stale: the lines at its
-  // offsets are no longer the lines it was made against. Nothing is pruned while
-  // `contents` is null — that's "not loaded yet", not "empty file".
-  useEffect(() => {
-    if (anchorViews.length === 0) return;
-    for (const a of annotations) {
-      const anchored = anchorViews.some((dLines) =>
-        diffAnchorMatches(dLines, a, a.selectedText),
-      );
-      if (!anchored) removeFileAnnotation(file.path, a.id);
-    }
-  }, [anchorViews, annotations, file.path, removeFileAnnotation]);
+  const hasComments = annotations.length > 0 && !contents?.binary;
+  const shownLines = useMemo(
+    () =>
+      hasComments
+        ? buildDiffLines(viewOldText, viewNewText, settings.ignoreWhitespace)
+        : null,
+    [hasComments, viewOldText, viewNewText, settings.ignoreWhitespace],
+  );
+  // Only hidden, never removed: staging or committing moves the text, and the
+  // comment still has to reach the chat.
+  const shownAnnotations = useMemo(
+    () =>
+      shownLines
+        ? anchoredAnnotations(shownLines, annotations)
+        : EMPTY_ANNOTATIONS,
+    [shownLines, annotations],
+  );
 
   /* ── Inline blame (click a row → trailing annotation + hover card) ── */
 
@@ -616,7 +608,7 @@ function FileDiffViewerImpl({
               findEnabled={active}
               isFirstVersion={!contents.oldText}
               language={effectiveLanguage}
-              annotations={annotations}
+              annotations={shownAnnotations}
               onAddAnnotation={addAnnotation}
               onUpdateAnnotation={updateAnnotation}
               onRemoveAnnotation={removeAnnotation}

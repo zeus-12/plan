@@ -54,6 +54,7 @@ import {
   useProjectAnnotations,
   type ChatAnchor,
   type ChatAnnotation,
+  type CommentTarget,
   type CommentListItem,
   type ProjectFileAnnotationInput,
 } from "@/renderer/features/comments/annotation-store";
@@ -781,6 +782,7 @@ function ProjectWorkspaceImpl({
     refreshDiff,
     repoGroups,
     syncTargets,
+    statusLoaded,
     fileStages,
     getFileDiff,
     stageFile: handleStageFile,
@@ -1957,11 +1959,22 @@ function ProjectWorkspaceImpl({
       const target = item.target;
       if (!target) return;
       if (!showChats && target.kind === "chat") return;
+      const diffOrFileTab = (t: Extract<CommentTarget, { kind: "diff" }>) => {
+        const asMade = makeDiffTab(t.subPath, t.path, t.staged);
+        if (!statusLoaded(t.subPath)) return asMade;
+        const path = t.subPath ? `${t.subPath}/${t.path}` : t.path;
+        const stages = fileStages(path);
+        if (!stages) return makeFileTab(path);
+        const sideHasChanges = t.staged ? stages.staged : stages.unstaged;
+        return sideHasChanges
+          ? asMade
+          : makeDiffTab(t.subPath, t.path, !t.staged);
+      };
       const tab =
         target.kind === "file"
           ? makeFileTab(target.path)
           : target.kind === "diff"
-            ? makeDiffTab(target.subPath, target.path, target.staged)
+            ? diffOrFileTab(target)
             : target.kind === "chat"
               ? makeChatTab(target.sessionId)
               : makePrTab(target.subPath, target.number);
@@ -1973,7 +1986,7 @@ function ProjectWorkspaceImpl({
         file: target.kind === "pr" ? target.file : undefined,
       }));
     },
-    [openTab, showChats],
+    [openTab, showChats, statusLoaded, fileStages],
   );
 
   // Writing a comment means you're about to send one, so warm the session it

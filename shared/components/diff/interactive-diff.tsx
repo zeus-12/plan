@@ -1442,14 +1442,13 @@ export function InteractiveDiff({
     // Move the window onto the mark's row first. Outside it the row has no
     // element, and no number of retries would make one appear.
     const ann = annotationsRef.current.find((a) => a.id === id);
-    if (ann) {
-      const wi = windowIndexOfLine.get(
-        getDiffLineForOffset(ann.startOffset, dLines),
-      );
-      if (wi !== undefined) {
-        if (effectiveViewMode === "split") splitWindow.reveal(wi);
-        else unifiedWindow.reveal(wi);
-      }
+    if (!ann) return;
+    const wi = windowIndexOfLine.get(
+      getDiffLineForOffset(ann.startOffset, dLines),
+    );
+    if (wi !== undefined) {
+      if (effectiveViewMode === "split") splitWindow.reveal(wi);
+      else unifiedWindow.reveal(wi);
     }
     let expandTried = false;
     let frames = 0;

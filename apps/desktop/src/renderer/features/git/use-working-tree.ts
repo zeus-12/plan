@@ -323,6 +323,11 @@ export function useWorkingTree(opts: {
     [repos, filesByRepo, cwd, pushingRepo],
   );
 
+  const statusLoaded = useCallback(
+    (subPath: string) => filesByRepo.has(subPath),
+    [filesByRepo],
+  );
+
   /**
    * Stage-status lookup for a project-relative path: which repo owns it and
    * which stages currently hold changes. Null when the file isn't changed.
@@ -506,6 +511,7 @@ export function useWorkingTree(opts: {
     refreshDiff,
     repoGroups,
     syncTargets,
+    statusLoaded,
     fileStages,
     getFileDiff,
     stageFile,

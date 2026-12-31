@@ -11,6 +11,7 @@ import {
   buildDiffLines,
   buildSplitRows,
   countDiffLines,
+  anchoredAnnotations,
   diffAnchorLines,
   diffAnchorMatches,
   filterUnchangedLines,
@@ -458,6 +459,13 @@ describe("diff comment anchors", () => {
         "B",
       ),
     ).toBe(false);
+  });
+
+  it("shows a comment only in diffs that still hold its text", () => {
+    const comment = { ...anchorOf("B", "right"), selectedText: "B" };
+    const committed = buildDiffLines("a\nB\nc\n", "a\nB\nc\n");
+    expect(anchoredAnnotations(dLines, [comment])).toEqual([comment]);
+    expect(anchoredAnnotations(committed, [comment])).toEqual([]);
   });
 
   it("reports the file line numbers of the side the comment is on", () => {

@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 import { ArrowUpDown } from "lucide-react";
 import { cn } from "@plan/shared/lib/utils";
 import {
+  anchoredAnnotations,
   buildDiffLines,
   diffAnchorLines,
   diffAnchorSpans,
@@ -523,13 +524,18 @@ const Report = memo(function Report({
     updateFileAnnotation,
     removeFileAnnotation,
   } = useProjectAnnotations(encoded);
-  const annotations = annotationsByFile[path] ?? NO_ANNOTATIONS;
+  const stored = annotationsByFile[path] ?? NO_ANNOTATIONS;
 
   // Same flat diff text the diff tab anchors to, so a comment shows in both.
   const diffLinesOf = useMemo(() => {
     let built: DiffLine[] | null = null;
     return () => (built ??= buildDiffLines(report.oldText, report.newText));
   }, [report]);
+  const annotations = useMemo(
+    () =>
+      stored.length > 0 ? anchoredAnnotations(diffLinesOf(), stored) : stored,
+    [stored, diffLinesOf],
+  );
 
   const rootRef = useRef<HTMLDivElement>(null);
   const resolve = useCallback(

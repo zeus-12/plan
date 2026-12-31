@@ -360,9 +360,8 @@ export function diffAnchorLines(
  * mode (split yields only the commented side's rows; unified yields every row
  * in between) and can omit rows hidden by a fold. So rather than one exact
  * slice, this checks that the selection's lines still appear, in order, among
- * the lines the range covers. Anything less would delete comments the user can
- * plainly see anchored; anything more would keep comments pointing at text that
- * has since changed on disk.
+ * the lines the range covers. Anything less would hide highlights that are still
+ * right; anything more would highlight text that has since changed on disk.
  */
 export function diffAnchorMatches(
   dLines: DiffLine[],
@@ -399,6 +398,15 @@ export function diffAnchorMatches(
     at++;
   }
   return true;
+}
+
+/** The annotations whose text is still at their anchor in this diff. */
+export function anchoredAnnotations<
+  T extends DiffAnchorRange & { selectedText: string },
+>(dLines: DiffLine[], annotations: T[]): T[] {
+  return annotations.filter((a) =>
+    diffAnchorMatches(dLines, a, a.selectedText),
+  );
 }
 
 /** Flat-diff offset of column `col` on file line `line` of `side`, or null when
