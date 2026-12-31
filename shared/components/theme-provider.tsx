@@ -56,9 +56,12 @@ function defaultThemeId(themes: ThemeDefinition[]): string {
 
 export function ThemeProvider({
   themes,
+  onThemeApplied,
   children,
 }: {
   themes: ThemeDefinition[];
+  /** Called with each theme as it is applied. Must be referentially stable. */
+  onThemeApplied?: (theme: ThemeDefinition) => void;
   children: React.ReactNode;
 }) {
   const byId = useMemo(() => new Map(themes.map((t) => [t.id, t])), [themes]);
@@ -83,8 +86,9 @@ export function ThemeProvider({
       el.classList.toggle("dark", !!t?.dark);
       // Keep syntax highlighting in lockstep with the UI theme.
       setActiveShikiTheme(t ? shikiNameFor(t) : "github-dark");
+      if (t) onThemeApplied?.(t);
     },
-    [byId, themes],
+    [byId, themes, onThemeApplied],
   );
 
   // Resolve the persisted/preferred theme and apply its class. Runs client-side

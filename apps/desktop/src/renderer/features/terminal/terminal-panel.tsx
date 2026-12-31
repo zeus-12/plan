@@ -229,6 +229,8 @@ export const TerminalPanel = forwardRef<TerminalHandle, Props>(
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.open(host);
+      // Main answers background queries; a second reply would reach the program as typed input.
+      term.parser.registerOscHandler(11, (data) => data === "?");
       termRef.current = term;
       fitRef.current = fit;
 

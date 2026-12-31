@@ -8,10 +8,12 @@ export function claudeStartCommand(opts: {
   autoMode: boolean;
   focusView: boolean;
   disableAllHooks: boolean;
+  followAppTheme: boolean;
 }): string {
   const settings: Record<string, unknown> = {
     ...(opts.focusView ? { viewMode: "focus" } : {}),
     ...(opts.disableAllHooks ? { disableAllHooks: true } : {}),
+    ...(opts.followAppTheme ? { theme: "auto" } : {}),
   };
   const flags =
     (opts.autoMode ? " --permission-mode auto" : "") +

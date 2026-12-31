@@ -146,6 +146,7 @@ import {
   writeTerminal,
   isTerminalRunning,
   resizeTerminal,
+  setTerminalAppearance,
   killTerminal,
   killAllTerminals,
   listTerminals,
@@ -854,6 +855,8 @@ const sendHandlers: {
   "terminal:input": (_e, id, data) => writeTerminal(id, data),
   "terminal:resize": (_e, id, cols, rows) => resizeTerminal(id, cols, rows),
   "terminal:kill": (_e, id) => killTerminal(id),
+  "terminal:setAppearance": (_e, appearance) =>
+    setTerminalAppearance(appearance),
 };
 
 function registerIpc() {

@@ -1,10 +1,13 @@
+import { basename } from "path";
 import type { IPty } from "node-pty";
 import { Terminal as HeadlessTerminal } from "@xterm/headless";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { defaultShell, shellEnv } from "./shell-env";
 import { resolveWorkspaceCwd } from "@/main/worktrees/workspace";
 import { descendantPids } from "./process-tree";
+import { backgroundReport, colorSchemeReport } from "./appearance";
 import type {
+  TerminalAppearance,
   TerminalChunk,
   TerminalInfo,
   TerminalSnapshot,
@@ -29,6 +32,8 @@ interface Session {
    *  screen (the input box vs. an approval menu) even from the diffs tab. */
   screen: HeadlessTerminal;
   serializer: SerializeAddon;
+  /** The program running here asked to be told when light/dark changes. */
+  wantsAppearanceUpdates: boolean;
   /** Teardown (deregister + `exit`) runs exactly once: from the pty's own exit,
    *  or from a kill that verified the process is gone. */
   tornDown: boolean;
@@ -44,6 +49,45 @@ interface Session {
  * session the user has continued (see the renderer's id scheme).
  */
 const sessions = new Map<string, Session>();
+
+let appearance: TerminalAppearance | null = null;
+
+export function setTerminalAppearance(next: TerminalAppearance) {
+  if (
+    appearance?.background === next.background &&
+    appearance.dark === next.dark
+  )
+    return;
+  appearance = next;
+  for (const s of sessions.values()) {
+    if (s.wantsAppearanceUpdates && !atShellPrompt(s))
+      writeTerminal(s.id, colorSchemeReport(next));
+  }
+}
+
+/** A program killed outright never withdraws its request for updates, and its
+ *  shell would take one as typed input. */
+function atShellPrompt(s: Session): boolean {
+  return basename(s.pty.process) === basename(defaultShell());
+}
+
+/** Answered here rather than by a pane's xterm, because a chat's Claude asks
+ *  at startup, when no pane may be mounted. */
+function answerAppearanceQueries(session: Session) {
+  const { parser } = session.screen;
+  parser.registerOscHandler(11, (data) => {
+    if (data !== "?") return false;
+    if (appearance) writeTerminal(session.id, backgroundReport(appearance));
+    return true;
+  });
+  const trackUpdates =
+    (enabled: boolean) => (params: (number | number[])[]) => {
+      if (params.includes(2031)) session.wantsAppearanceUpdates = enabled;
+      return false;
+    };
+  parser.registerCsiHandler({ prefix: "?", final: "h" }, trackUpdates(true));
+  parser.registerCsiHandler({ prefix: "?", final: "l" }, trackUpdates(false));
+}
 
 export interface TerminalListener {
   onData?: (chunk: TerminalChunk) => void;
@@ -222,7 +266,7 @@ async function spawnTerminal(
 
   try {
     const pty = mod.spawn(defaultShell(), [], {
-      name: "xterm-color",
+      name: "xterm-256color",
       cols: spawnCols,
       rows: spawnRows,
       cwd,
@@ -247,10 +291,12 @@ async function spawnTerminal(
       seq: 0,
       screen,
       serializer,
+      wantsAppearanceUpdates: false,
       tornDown: false,
       killTimers: [],
       exitWaiters: [],
     };
+    answerAppearanceQueries(session);
     pty.onData((data) => {
       // The socket can still flush buffered bytes after teardown disposed the
       // screen; writing to a disposed emulator throws inside node-pty's own

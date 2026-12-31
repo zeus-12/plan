@@ -7,6 +7,7 @@ const base = {
   autoMode: false,
   focusView: false,
   disableAllHooks: false,
+  followAppTheme: false,
 };
 
 describe("claudeStartCommand", () => {
@@ -17,6 +18,12 @@ describe("claudeStartCommand", () => {
   it("turns every hook off with disableAllHooks", () => {
     expect(claudeStartCommand({ ...base, disableAllHooks: true })).toContain(
       `--settings '{"disableAllHooks":true}'`,
+    );
+  });
+
+  it("lets Claude follow the terminal's light/dark", () => {
+    expect(claudeStartCommand({ ...base, followAppTheme: true })).toContain(
+      `--settings '{"theme":"auto"}'`,
     );
   });
 

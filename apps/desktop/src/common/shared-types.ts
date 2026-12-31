@@ -645,6 +645,12 @@ export interface ClaudeConfigBundle {
   memory: ClaudeConfigFile[];
 }
 
+export interface TerminalAppearance {
+  /** `#rrggbb` */
+  background: string;
+  dark: boolean;
+}
+
 /** One coalesced burst of pty output for a terminal id. */
 export interface TerminalChunk {
   id: string;

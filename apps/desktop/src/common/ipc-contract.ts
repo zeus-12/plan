@@ -69,6 +69,7 @@ import type {
   SessionListEntry,
   SkillInfo,
   SwipeGestureEvent,
+  TerminalAppearance,
   TerminalChunk,
   TerminalSnapshot,
   TerminalDebugFrame,
@@ -537,6 +538,8 @@ export interface IpcSendContract {
   "terminal:input": [id: string, data: string];
   "terminal:resize": [id: string, cols: number, rows: number];
   "terminal:kill": [id: string];
+  /** The app theme, which main reports to programs that ask their terminal. */
+  "terminal:setAppearance": [appearance: TerminalAppearance];
 }
 
 /** Main→renderer push channels: `webContents.send` ↔ `ipcRenderer.on`. */
@@ -685,6 +688,7 @@ export const API_SEND = {
   terminalInput: "terminal:input",
   terminalResize: "terminal:resize",
   terminalKill: "terminal:kill",
+  setTerminalAppearance: "terminal:setAppearance",
 } as const satisfies Record<string, keyof IpcSendContract>;
 
 export const API_EVENTS = {

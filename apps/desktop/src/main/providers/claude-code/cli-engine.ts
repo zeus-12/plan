@@ -10,6 +10,7 @@ import {
 } from "@/main/terminal/terminal";
 import { isChatTerminalId } from "@/common/terminal-ids";
 import { claudeStartCommand } from "./cli-command";
+import { hasSpecialClaudeTheme } from "./claude-theme";
 import { submitMessage } from "./tui-input";
 import {
   agentLiveIn,
@@ -87,7 +88,10 @@ export function createCliEngine(): ChatEngine {
         opts.encoded,
         undefined,
         undefined,
-        claudeStartCommand(opts),
+        claudeStartCommand({
+          ...opts,
+          followAppTheme: !(await hasSpecialClaudeTheme(opts.encoded)),
+        }),
       );
       return { cwd, engine: ENGINE_ID, ...(error ? { error } : {}) };
     },

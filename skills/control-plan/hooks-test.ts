@@ -207,8 +207,8 @@ async function main() {
     await startChat(cdp, AFTER_ID);
     const after = await claudeArgv(AFTER_ID);
     check(
-      'switch on: Claude starts with --settings {"disableAllHooks":true}',
-      after?.includes(`--settings {"disableAllHooks":true}`) === true,
+      "switch on: Claude starts with disableAllHooks",
+      after?.includes(`"disableAllHooks":true`) === true,
       after,
     );
   } finally {
